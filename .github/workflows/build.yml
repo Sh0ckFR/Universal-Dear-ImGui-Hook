@@ -26,8 +26,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: Configure
         run: cmake -S . -B build -A ${{ matrix.arch }} -DUIH_BUILD_TESTS=ON
+      # MSBuild builds the projects in parallel (--parallel) and the files of
+      # each project in parallel (UseMultiToolTask): the compiler flags are the same.
       - name: Build
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release --parallel -- -p:UseMultiToolTask=true
       - name: Smoke test (WARP)
         run: build\tests\Release\uih_host.exe --api d3d11 --warp
       - name: Proxy test
@@ -36,18 +38,25 @@ jobs:
         with:
           name: Universal-ImGui-Hook-msvc-${{ matrix.arch }}
           path: build/Release/Universal-ImGui-Hook.dll
+      # The game launcher of games-windows, which tests this DLL: not released.
+      - uses: actions/upload-artifact@v7
+        if: matrix.arch == 'x64'
+        with:
+          name: uih-game-msvc-x64
+          path: build/tests/Release/uih_game.exe
       # The same library with some settings on, released as -remote, -memory,
-      # -advanced and -ai (see example/config.cpp).
+      # -advanced and -ai (see example/config.cpp). The variant only changes
+      # the definitions of uih_example: in the same build folder, only
+      # example/config.cpp builds again. The library above is already uploaded.
       - name: Build the variants
         shell: bash
         run: |
           for variant in remote memory advanced ai; do
-            # One build folder: only example/config.cpp builds again.
-            cmake -S . -B build-variant -A ${{ matrix.arch }} -DUIH_EXAMPLE_VARIANT=$variant
-            cmake --build build-variant --config Release --target uih_example
-            build/tests/Release/uih_host.exe --proxy build-variant/Release/Universal-ImGui-Hook.dll
+            cmake -S . -B build -A ${{ matrix.arch }} -DUIH_EXAMPLE_VARIANT=$variant
+            cmake --build build --config Release --target uih_example
+            build/tests/Release/uih_host.exe --proxy build/Release/Universal-ImGui-Hook.dll
             mkdir -p variants/$variant
-            cp build-variant/Release/Universal-ImGui-Hook.dll variants/$variant/
+            cp build/Release/Universal-ImGui-Hook.dll variants/$variant/
           done
       - uses: actions/upload-artifact@v7
         with:
@@ -101,7 +110,7 @@ jobs:
           "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO"
           "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO"
       - name: Build
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release --parallel -- -p:UseMultiToolTask=true
       - name: Install software drivers
         shell: pwsh
         run: |
@@ -429,17 +438,23 @@ jobs:
         with:
           name: Universal-ImGui-Hook-linux-${{ matrix.arch }}
           path: build/linux/Universal-ImGui-Hook.so
+      # The library with the remote control on, for games-linux: not released.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: uih-remote-preload-linux-${{ matrix.arch }}
+          path: build/linux/tests/libuih_remote_preload.so
       # The same library with some settings on, released as -remote, -memory,
-      # -advanced and -ai (see example/config.cpp).
+      # -advanced and -ai (see example/config.cpp). The variant only changes
+      # the definitions of uih_example: in the same build folder, only
+      # example/config.cpp builds again. The libraries above are already uploaded.
       - name: Build the variants
         run: |
           for variant in remote memory advanced ai; do
-            # One build folder: only example/config.cpp builds again.
-            cmake --preset linux -B build/linux-variant -DUIH_EXAMPLE_VARIANT=$variant
-            cmake --build build/linux-variant --target uih_example
-            if readelf -d build/linux-variant/Universal-ImGui-Hook.so | grep -E 'libstdc\+\+|libgcc_s'; then exit 1; fi
+            cmake --preset linux -DUIH_EXAMPLE_VARIANT=$variant
+            cmake --build --preset linux --target uih_example
+            if readelf -d build/linux/Universal-ImGui-Hook.so | grep -E 'libstdc\+\+|libgcc_s'; then exit 1; fi
             mkdir -p variants/$variant
-            cp build/linux-variant/Universal-ImGui-Hook.so variants/$variant/
+            cp build/linux/Universal-ImGui-Hook.so variants/$variant/
           done
       - uses: actions/upload-artifact@v7
         with:
@@ -457,11 +472,6 @@ jobs:
         with:
           name: Universal-ImGui-Hook-linux-${{ matrix.arch }}-ai
           path: variants/ai/Universal-ImGui-Hook.so
-      # The library with the remote control on, for games-linux: not released.
-      - uses: actions/upload-artifact@v7
-        with:
-          name: uih-remote-preload-linux-${{ matrix.arch }}
-          path: build/linux/tests/libuih_remote_preload.so
 
   # Released games with the released library preloaded.
   games-linux:
@@ -544,10 +554,11 @@ jobs:
             mcp*.png
           if-no-files-found: ignore
 
-  # The same games on Windows, with the DLL injected once they render, as an
-  # injector does, and without GPU as in windows-tests.
+  # The same games on Windows, with the released DLL injected once they
+  # render, as an injector does, and without GPU as in windows-tests.
   games-windows:
     name: ${{ matrix.game }} on Windows
+    needs: msvc
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
@@ -562,10 +573,12 @@ jobs:
       GODOT: Godot_v4.7.2-stable_win64
     steps:
       - uses: actions/checkout@v7
-      - name: Configure
-        run: cmake -S . -B build -A x64 -DUIH_BUILD_TESTS=ON
-      - name: Build
-        run: cmake --build build --config Release --target uih_example uih_game
+      - uses: actions/download-artifact@v8
+        with:
+          name: Universal-ImGui-Hook-msvc-x64
+      - uses: actions/download-artifact@v8
+        with:
+          name: uih-game-msvc-x64
       - name: Install the game and software drivers
         shell: pwsh
         run: |
@@ -593,21 +606,21 @@ jobs:
           New-ItemProperty -Path HKLM:\SOFTWARE\Khronos\Vulkan\Drivers -Name $icd -Value 0 -PropertyType DWord -Force | Out-Null
       - name: DDNet with OpenGL
         if: matrix.game == 'DDNet' && !cancelled()
-        run: build\tests\Release\uih_game.exe --dll build\Release\Universal-ImGui-Hook.dll --backend OpenGL --captures ddnet-opengl -- "$env:DDNET\DDNet.exe" "gfx_backend OpenGL" "gfx_fullscreen 0" "gfx_screen_width 1024" "gfx_screen_height 768"
+        run: .\uih_game.exe --dll Universal-ImGui-Hook.dll --backend OpenGL --captures ddnet-opengl -- "$env:DDNET\DDNet.exe" "gfx_backend OpenGL" "gfx_fullscreen 0" "gfx_screen_width 1024" "gfx_screen_height 768"
       - name: DDNet with Vulkan
         if: matrix.game == 'DDNet' && !cancelled()
-        run: build\tests\Release\uih_game.exe --dll build\Release\Universal-ImGui-Hook.dll --backend Vulkan --captures ddnet-vulkan -- "$env:DDNET\DDNet.exe" "gfx_backend Vulkan" "gfx_fullscreen 0" "gfx_screen_width 1024" "gfx_screen_height 768"
+        run: .\uih_game.exe --dll Universal-ImGui-Hook.dll --backend Vulkan --captures ddnet-vulkan -- "$env:DDNET\DDNet.exe" "gfx_backend Vulkan" "gfx_fullscreen 0" "gfx_screen_width 1024" "gfx_screen_height 768"
       - name: Godot with D3D12
         if: matrix.game == 'Godot' && !cancelled()
-        run: build\tests\Release\uih_game.exe --dll build\Release\Universal-ImGui-Hook.dll --backend D3D12 --captures godot-d3d12 -- "$env:GODOT\$env:GODOT.exe" --path "$pwd\tests\godot" --rendering-driver d3d12
+        run: .\uih_game.exe --dll Universal-ImGui-Hook.dll --backend D3D12 --captures godot-d3d12 -- "$env:GODOT\$env:GODOT.exe" --path "$pwd\tests\godot" --rendering-driver d3d12
       - name: Godot with Vulkan
         if: matrix.game == 'Godot' && !cancelled()
-        run: build\tests\Release\uih_game.exe --dll build\Release\Universal-ImGui-Hook.dll --backend Vulkan --captures godot-vulkan -- "$env:GODOT\$env:GODOT.exe" --path "$pwd\tests\godot" --rendering-driver vulkan
+        run: .\uih_game.exe --dll Universal-ImGui-Hook.dll --backend Vulkan --captures godot-vulkan -- "$env:GODOT\$env:GODOT.exe" --path "$pwd\tests\godot" --rendering-driver vulkan
       # Godot does not create its OpenGL window with llvmpipe: ANGLE draws its
       # OpenGL renderer with Direct3D 11.
       - name: Godot with D3D11
         if: matrix.game == 'Godot' && !cancelled()
-        run: build\tests\Release\uih_game.exe --dll build\Release\Universal-ImGui-Hook.dll --backend D3D11 --captures godot-d3d11 -- "$env:GODOT\$env:GODOT.exe" --path "$pwd\tests\godot" --rendering-driver opengl3_angle --rendering-method gl_compatibility
+        run: .\uih_game.exe --dll Universal-ImGui-Hook.dll --backend D3D11 --captures godot-d3d11 -- "$env:GODOT\$env:GODOT.exe" --path "$pwd\tests\godot" --rendering-driver opengl3_angle --rendering-method gl_compatibility
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -692,7 +705,7 @@ jobs:
       - name: Configure
         run: cmake -S tests/consumer -B build -A x64 -DUIH_GIT_REPOSITORY=${{ github.server_url }}/${{ github.repository }}.git -DUIH_GIT_TAG=${{ github.event.pull_request.head.sha || github.sha }}
       - name: Build
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release --parallel -- -p:UseMultiToolTask=true
 
   # Links, anchors, tables and code spans of the Markdown files, and the
   # sources of the two build systems.
