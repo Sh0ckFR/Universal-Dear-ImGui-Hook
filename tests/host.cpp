@@ -615,6 +615,13 @@ struct D3D12Host : Host {
 
     bool Fullscreen(bool on) override { return DxgiFullscreen(swapChain, on) && Resize(0, 0); }
 
+    bool TurnHdrOff() override {
+        if (!hdr10)
+            return false;
+        hdr10 = false;
+        return SUCCEEDED(swapChain->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709));
+    }
+
     // The mingw-w64 headers of Ubuntu do not declare ID3D12Device5.
     bool RemoveDevice() override {
 #ifdef __ID3D12Device5_INTERFACE_DEFINED__
@@ -2735,6 +2742,7 @@ int main(int argc, char** argv) {
         else if (arg == "--device-proc-addr") options.deviceProcAddr = true;
         else if (arg == "--decoy-queue") options.decoyQueue = true;
         else if (arg == "--format" && i + 1 < argc) options.format = argv[++i];
+        else if (arg == "--hdr-off") options.hdrOff = true;
         else if (arg == "--settle" && i + 1 < argc) options.settleMs = atoi(argv[++i]);
         else if (arg == "--input" && i + 1 < argc) options.input = argv[++i];
         else if (arg == "--gamepad" && i + 1 < argc) options.gamepad = argv[++i];
@@ -3038,6 +3046,37 @@ int main(int argc, char** argv) {
                 printf("new device: %d vertices\n", vertices);
                 if (vertices == 0 || g_texture->Status != ImTextureStatus_OK) {
                     result = Fail("the overlay did not come back on the new device");
+                    break;
+                }
+            }
+            if (options.hdrOff) {
+                // The overlay draws with the PQ curve on the HDR10 swap chain.
+                if (options.capture && !ProbeMatches(CaptureWindow(window))) {
+                    result = Fail("overlay colors are altered on the HDR10 swap chain");
+                    break;
+                }
+                // The player turns HDR off while the hook is stopped, as
+                // between the unload key and the menu key of a DLL that stays
+                // loaded: the hook does not see the new color space, and must
+                // not keep the one it saw before.
+                uih::Stop();
+                if (!host->TurnHdrOff()) {
+                    result = Fail("the host could not set its swap chain to the SDR color space");
+                    break;
+                }
+                StartHook(options);
+                for (ULONGLONG start = GetTickCount64(); WaitingForBackend(start);) {
+                    PumpMessages();
+                    host->Frame();
+                }
+                uih::SetMenuOpen(true);
+                for (int i = 0; i < 60; ++i) {
+                    PumpMessages();
+                    host->Frame();
+                }
+                printf("HDR turned off while the hook was stopped: %s backend active again\n", uih::BackendName(uih::ActiveBackend()));
+                if (uih::ActiveBackend() != expected) {
+                    result = Fail("backend was not detected after the restart");
                     break;
                 }
             }

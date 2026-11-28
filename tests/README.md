@@ -30,6 +30,7 @@ One option per scenario:
 | `--inject-at 0`, `--settle <ms>` | Hook started before the API; delay before the swap chain is created |
 | `--capture` | Checks the overlay and an exact color on screen |
 | `--format srgb\|float\|hdr10` | Back buffer storing linear values, or HDR10 (D3D12): a 10-bit swap chain set to the PQ color space, whose probe color must come out unchanged through Windows' conversion |
+| `--hdr-off` | With `--format hdr10`: once the probe color is right on the HDR10 swap chain, the hook stops, the host sets the swap chain to the default SDR color space, as a game does when the player turns HDR off, and the hook starts again, as the menu key does after the unload key. The hook did not see the new color space: the probe color must still be right, without the PQ curve |
 | `--decoy-queue` | A second D3D12 device executes work every frame |
 | `--remove-device` | The D3D12 device is removed: the overlay must not hold up its frames, and must show on the new device the host creates |
 | `--transfer-only` | The Vulkan swap chain images are created for transfers only, without `COLOR_ATTACHMENT` usage: the overlay must still show |
