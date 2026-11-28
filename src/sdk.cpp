@@ -1190,16 +1190,15 @@ const char* const kKeywords[] = {
 const char* const kObjectMembers[] = {"StaticClass", "GetIndex", "GetFlags", "GetClass", "GetOuter", "GetFName", "GetName", "GetFullName",
                                       "GetSuper", "IsA", "Cast", "IsDefaultObject", "ProcessEvent", "Object", "StaticStruct", "uesdk_raw_"};
 
-bool Listed(const char* const* list, size_t count, const std::string& name) {
-    for (size_t i = 0; i < count; ++i)
-        if (name == list[i])
-            return true;
-    return false;
-}
-
-template <size_t N>
-bool Listed(const char* const (&list)[N], const std::string& name) {
-    return Listed(list, N, name);
+// A name of kKeywords, kMacros or kObjectMembers.
+bool Reserved(const std::string& name) {
+    static const std::unordered_set<std::string> reserved = [] {
+        std::unordered_set<std::string> names(std::begin(kKeywords), std::end(kKeywords));
+        names.insert(std::begin(kMacros), std::end(kMacros));
+        names.insert(std::begin(kObjectMembers), std::end(kObjectMembers));
+        return names;
+    }();
+    return reserved.count(name) != 0;
 }
 
 // A C++ identifier for an Unreal name, which may have spaces, '?' and other
@@ -1212,7 +1211,7 @@ std::string Identifier(const std::string& name) {
     }
     if (out.empty() || isdigit(static_cast<unsigned char>(out[0])))
         out = "_" + out;
-    if (Listed(kKeywords, out) || Listed(kMacros, out) || Listed(kObjectMembers, out))
+    if (Reserved(out))
         out += "_";
     return out;
 }
@@ -1374,8 +1373,14 @@ private:
     void WriteAccessor(std::string& out, const Property& property, std::set<std::string>& used, bool inClass);
     void WriteFunction(std::string& declarations, std::string& definitions, Type& owner, uintptr_t function, std::set<std::string>& used);
     std::string Layout();
+    // Each read once per dump: Include() and the Write functions need the
+    // same members. They hide the functions of unreal.h of the same name.
+    const std::vector<Property>& OwnProperties(Unreal& ue, uintptr_t type);
+    const std::vector<uintptr_t>& Functions(Unreal& ue, uintptr_t type);
+    const std::vector<Property>& Parameters(Unreal& ue, uintptr_t function);
 
     Unreal& ue_;
+    // In lowercase.
     std::vector<std::string> scope_;
     bool all_ = false;
     std::string gameModule_;
@@ -1385,14 +1390,39 @@ private:
     std::vector<uintptr_t> order_;
     size_t functions_ = 0;
     std::vector<std::string> warnings_;
+    // The types of Types(): their name, package and kind, without reading them again.
+    std::unordered_map<uintptr_t, const TypeEntry*> listed_;
+    std::unordered_map<uintptr_t, std::vector<Property>> ownProperties_;
+    std::unordered_map<uintptr_t, std::vector<uintptr_t>> functionLists_;
+    std::unordered_map<uintptr_t, std::vector<Property>> parameters_;
 };
+
+const std::vector<Property>& Generator::OwnProperties(Unreal& ue, uintptr_t type) {
+    auto known = ownProperties_.find(type);
+    if (known == ownProperties_.end())
+        known = ownProperties_.emplace(type, unreal::OwnProperties(ue, type)).first;
+    return known->second;
+}
+
+const std::vector<uintptr_t>& Generator::Functions(Unreal& ue, uintptr_t type) {
+    auto known = functionLists_.find(type);
+    if (known == functionLists_.end())
+        known = functionLists_.emplace(type, unreal::Functions(ue, type)).first;
+    return known->second;
+}
+
+const std::vector<Property>& Generator::Parameters(Unreal& ue, uintptr_t function) {
+    auto known = parameters_.find(function);
+    if (known == parameters_.end())
+        known = parameters_.emplace(function, unreal::Parameters(ue, function)).first;
+    return known->second;
+}
 
 bool Generator::InScope(const TypeEntry& type) const {
     if (all_)
         return true;
-    for (const std::string& item : scope_) {
-        std::string package = Lower(type.package);
-        std::string wanted = Lower(item);
+    std::string package = Lower(type.package);
+    for (const std::string& wanted : scope_) {
         // A package, a folder of packages such as /Game/Characters, or the last part of a /Script/ package.
         if (package == wanted || (package.size() > wanted.size() && package.compare(0, wanted.size(), wanted) == 0 && package[wanted.size()] == '/') ||
             (wanted[0] != '/' && package == "/script/" + wanted))
@@ -1406,11 +1436,17 @@ Generator::Type& Generator::Know(uintptr_t object) {
     if (known != types_.end())
         return known->second;
     Type type;
-    type.entry.object = object;
-    type.entry.name = ObjectName(ue_, object);
-    type.entry.package = PackageOf(ue_, object);
-    uintptr_t klass = ClassOf(ue_, object);
-    type.entry.kind = IsA(ue_, klass, ue_.classClass) ? "class" : IsA(ue_, klass, ue_.scriptStructClass) ? "struct" : "enum";
+    // Types() made the entry of its types the same way.
+    auto listed = listed_.find(object);
+    if (listed != listed_.end()) {
+        type.entry = *listed->second;
+    } else {
+        type.entry.object = object;
+        type.entry.name = ObjectName(ue_, object);
+        type.entry.package = PackageOf(ue_, object);
+        uintptr_t klass = ClassOf(ue_, object);
+        type.entry.kind = IsA(ue_, klass, ue_.classClass) ? "class" : IsA(ue_, klass, ue_.scriptStructClass) ? "struct" : "enum";
+    }
     std::string kind = type.entry.kind;
     std::string prefix = kind == "struct" ? "F" : kind == "class" ? (actorClass_ && IsA(ue_, object, actorClass_) ? "A" : "U") : "";
     type.cpp = Unique(typeNames_, Identifier(prefix + type.entry.name));
@@ -1757,7 +1793,7 @@ std::string Generator::Run(const std::string& scopeText, std::vector<uint8_t>& p
     std::string scopeName = scopeText.empty() || Lower(scopeText) == "game" ? "game" : Lower(scopeText) == "all" ? "all" : scopeText;
     all_ = scopeName == "all";
     if (scopeName == "game") {
-        scope_ = {"/Game", "/Script/" + game};
+        scope_ = {"/game", Lower("/Script/" + game)};
     } else if (!all_) {
         size_t start = 0;
         while (start <= scopeText.size()) {
@@ -1766,7 +1802,7 @@ std::string Generator::Run(const std::string& scopeText, std::vector<uint8_t>& p
             item.erase(0, item.find_first_not_of(' '));
             item.erase(item.find_last_not_of(" /") + 1);
             if (!item.empty())
-                scope_.push_back(item);
+                scope_.push_back(Lower(item));
             if (comma == std::string::npos)
                 break;
             start = comma + 1;
@@ -1776,7 +1812,10 @@ std::string Generator::Run(const std::string& scopeText, std::vector<uint8_t>& p
     std::string error;
     if (FindType(ue_, "Engine:Actor", actor, error))
         actorClass_ = actor.object;
-    std::vector<TypeEntry> types = Types(ue_, true);
+    // Nothing below lists the types again: the list stays as it is.
+    const std::vector<TypeEntry>& types = Types(ue_, true);
+    for (const TypeEntry& type : types)
+        listed_.emplace(type.object, &type);
     size_t selected = 0;
     for (const TypeEntry& type : types) {
         if (!InScope(type))
