@@ -566,5 +566,21 @@ std::string CheckRemoteUnreal(Client& client, const FakeUnreal& fake, bool advan
         if (!written)
             return "the SDK could not be copied to " + sdkCopy;
     }
+
+    // Parents that loop, as in corrupt or freed memory: each command that
+    // walks them stops at the first type it meets again, and answers.
+    FakeUnrealLoopParents(true);
+    std::string dave = " " + EngineHex(fake.dave);
+    std::string values = payload("engine get BP_Hero_C *" + dave);
+    std::string looped = payload("engine class BP_Hero_C");
+    std::string missing = client.Request("engine get BP_Hero_C Nothing" + dave);
+    std::string function = advanced ? client.Request("engine call BP_Hero_C Fly" + dave) : "";
+    std::string structs = payload("engine dump /Script/CoreUObject");
+    FakeUnrealLoopParents(false);
+    if (values.rfind("0x15c\tfloat\tMana\t50\n0x100\tint32\tHealth\t", 0) != 0 || has(values, "BaseEyeHeight") ||
+        looped.rfind("class BP_Hero_C : GamePlayer (/Game/Blueprints/BP_Hero)\nproperties:\n", 0) != 0 ||
+        missing != "error BP_Hero_C has no property Nothing: see engine class BP_Hero_C" ||
+        (advanced && function != "error BP_Hero_C has no function Fly: see engine class BP_Hero_C") || !has(structs, " structs, "))
+        return "the engine commands do not stop on parents that loop";
     return "";
 }

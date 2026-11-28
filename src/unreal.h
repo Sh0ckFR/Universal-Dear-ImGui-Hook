@@ -151,6 +151,10 @@ std::string ObjectName(Unreal& ue, uintptr_t object);
 uintptr_t ClassOf(const Unreal& ue, uintptr_t object);
 uintptr_t OuterOf(const Unreal& ue, uintptr_t object);
 uintptr_t SuperOf(const Unreal& ue, uintptr_t type);
+// `type` then its parents, at most `limit`: a chain in corrupt or freed memory
+// can loop, so it also stops where it comes back to a type it already holds.
+constexpr size_t kMaxLineage = 64;
+std::vector<uintptr_t> Lineage(const Unreal& ue, uintptr_t type, size_t limit = kMaxLineage);
 bool IsObject(const Unreal& ue, uintptr_t address);
 bool IsA(const Unreal& ue, uintptr_t type, uintptr_t ancestor);
 std::string PackageOf(Unreal& ue, uintptr_t object);
