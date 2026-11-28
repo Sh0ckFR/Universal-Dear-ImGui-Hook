@@ -137,6 +137,10 @@ struct Options {
     // with this API in a new window, as games that draw their splash screen
     // with another API do.
     std::string switchApi;
+    // A second window presents with this API on a thread of its own while the
+    // first one presents with --api on another, and the focus moves the
+    // overlay between them, as a game with a launcher or tool window does.
+    std::string presentRace;
     // D3D12: the GPU runs each frame of the host this long after it was
     // submitted, as a busy GPU does, so the frames of the overlay are still in
     // flight when the next one starts. 0 without it.

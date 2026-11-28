@@ -57,6 +57,7 @@ One option per scenario:
 | `--slow-frame ms` | One frame of the menu lasts `ms` while `Stop()` is called from another thread: nothing that frame uses may be released under it. `_slow_frame` tests last 2.5 s, within the waits of `Stop()`; `_stuck_frame` tests last 6 s, beyond them. The hook must then start again |
 | `--bound-framebuffer` | The OpenGL host leaves a framebuffer object and a pixel unpack buffer bound at every swap: the overlay must still show on the window |
 | `--switch-api api` | Once the overlay has shown, the host renders with another API in a new window: the overlay follows it |
+| `--present-race api` | A second window presents with another API on a thread of its own while the first one presents on another, and the focus goes from one window to the other 20 times: each time the overlay moves, a backend is released while the other thread presents. No access violation may occur, in the overlay or out of it, and the overlay must still run at the end |
 | `--recreate-context` | The OpenGL context is deleted with the menu open and a new one, with its own textures, takes over: the overlay comes back and leaves them alone |
 | `--input raw\|directinput` | What the game reads while the menu is open, and in its window procedure: a key released while the menu is open must not stay down, Alt+F4 still closes the window, and the cursor is confined again when the menu closes, or when `uih::Stop()` closes it |
 | `--gamepad <fake xinput1_4.dll>` | Controller toggling the menu and hidden from the game while it is open |
