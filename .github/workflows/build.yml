@@ -29,7 +29,7 @@ jobs:
       # MSBuild builds the projects in parallel (--parallel) and the files of
       # each project in parallel (UseMultiToolTask): the compiler flags are the same.
       - name: Build
-        run: cmake --build build --config Release --parallel -- -p:UseMultiToolTask=true
+        run: cmake --build build --config Release --parallel -- /p:UseMultiToolTask=true
       - name: Smoke test (WARP)
         run: build\tests\Release\uih_host.exe --api d3d11 --warp
       - name: Proxy test
@@ -110,7 +110,7 @@ jobs:
           "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO"
           "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO"
       - name: Build
-        run: cmake --build build --config Release --parallel -- -p:UseMultiToolTask=true
+        run: cmake --build build --config Release --parallel -- /p:UseMultiToolTask=true
       - name: Install software drivers
         shell: pwsh
         run: |
@@ -705,7 +705,7 @@ jobs:
       - name: Configure
         run: cmake -S tests/consumer -B build -A x64 -DUIH_GIT_REPOSITORY=${{ github.server_url }}/${{ github.repository }}.git -DUIH_GIT_TAG=${{ github.event.pull_request.head.sha || github.sha }}
       - name: Build
-        run: cmake --build build --config Release --parallel -- -p:UseMultiToolTask=true
+        run: cmake --build build --config Release --parallel -- /p:UseMultiToolTask=true
 
   # Links, anchors, tables and code spans of the Markdown files, and the
   # sources of the two build systems.
