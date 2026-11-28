@@ -269,11 +269,14 @@ else()
         # The hook with the remote control on, driven as remote/uih_mcp.py does.
         add_library(uih_remote_preload SHARED remote_preload.cpp c_api.c)
         target_link_libraries(uih_remote_preload PRIVATE uih)
+        # src/internal.h, for the engine call of UIH_TEST_GAME_THREAD.
+        target_include_directories(uih_remote_preload PRIVATE ${PROJECT_SOURCE_DIR}/src)
         target_link_options(uih_remote_preload PRIVATE LINKER:--no-undefined)
         string(REPLACE $<TARGET_FILE:uih_example> $<TARGET_FILE:uih_remote_preload> UIH_REMOTE_PRELOAD "${UIH_PRELOAD}")
         function(uih_add_remote_test name)
             uih_add_host_test(${name} ${ARGN} --remote)
-            set_tests_properties(${name} PROPERTIES ENVIRONMENT "LD_PRELOAD=${UIH_REMOTE_PRELOAD};${UIH_SANITIZER_OPTIONS}")
+            # The tools of UIH_TEST_GAME_THREAD: an engine call from another thread of the game.
+            set_tests_properties(${name} PROPERTIES ENVIRONMENT "LD_PRELOAD=${UIH_REMOTE_PRELOAD};UIH_TEST_GAME_THREAD=1;${UIH_SANITIZER_OPTIONS}")
         endfunction()
         uih_add_remote_test(preload_glx_remote --api opengl)
         uih_add_remote_test(preload_egl_remote --api opengl --egl)
