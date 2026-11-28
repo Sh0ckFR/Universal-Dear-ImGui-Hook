@@ -54,24 +54,6 @@ void SkipSpace(const std::string& text, size_t& at) {
         ++at;
 }
 
-void AppendUtf8(std::string& out, uint32_t point) {
-    if (point < 0x80) {
-        out += static_cast<char>(point);
-    } else if (point < 0x800) {
-        out += static_cast<char>(0xc0 | point >> 6);
-        out += static_cast<char>(0x80 | (point & 0x3f));
-    } else if (point < 0x10000) {
-        out += static_cast<char>(0xe0 | point >> 12);
-        out += static_cast<char>(0x80 | (point >> 6 & 0x3f));
-        out += static_cast<char>(0x80 | (point & 0x3f));
-    } else {
-        out += static_cast<char>(0xf0 | point >> 18);
-        out += static_cast<char>(0x80 | (point >> 12 & 0x3f));
-        out += static_cast<char>(0x80 | (point >> 6 & 0x3f));
-        out += static_cast<char>(0x80 | (point & 0x3f));
-    }
-}
-
 bool ParseHex4(const std::string& text, size_t at, uint32_t& value) {
     if (at + 4 > text.size())
         return false;
@@ -239,11 +221,6 @@ bool ValidName(const char* name) {
             return false;
     }
     return true;
-}
-
-std::string Payload(const std::string& text, std::vector<uint8_t>& payload) {
-    payload.assign(text.begin(), text.end());
-    return "ok " + std::to_string(payload.size());
 }
 
 std::string ListTools(std::vector<uint8_t>& payload) {

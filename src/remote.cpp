@@ -148,6 +148,18 @@ bool ParsePoint(const char*& text, int* values, int count) {
     return true;
 }
 
+// After the points of a click or a drag: optionally the button, then the
+// milliseconds. `name` and `ms` keep their values when they are not given.
+void ParseButtonOptions(const char* text, std::string& name, unsigned& ms) {
+    if (*text != ' ')
+        return;
+    std::string options = text + 1;
+    size_t split = options.find(' ');
+    name = options.substr(0, split);
+    if (split != std::string::npos)
+        ms = static_cast<unsigned>(strtoul(options.c_str() + split + 1, nullptr, 10));
+}
+
 // Empty when x, y is in the game window, the error otherwise.
 std::string OutsideWindow(int x, int y) {
     uint32_t width = 0;
@@ -159,30 +171,20 @@ std::string OutsideWindow(int x, int y) {
 }
 
 std::string Click(const std::string& rest) {
-    const char* start = rest.c_str();
-    char* end = nullptr;
-    long x = strtol(start, &end, 10);
-    bool parsed = end != start;
-    start = end;
-    long y = strtol(start, &end, 10);
-    if (!parsed || end == start || x < INT32_MIN || x > INT32_MAX || y < INT32_MIN || y > INT32_MAX)
+    const char* text = rest.c_str();
+    int point[2] = {};
+    if (!ParsePoint(text, point, 2))
         return "error give x and y in pixels of the game window, then optionally left, right or middle and milliseconds";
     std::string name = "left";
     unsigned ms = 100;
-    if (*end == ' ') {
-        std::string options = end + 1;
-        size_t split = options.find(' ');
-        name = options.substr(0, split);
-        if (split != std::string::npos)
-            ms = static_cast<unsigned>(strtoul(options.c_str() + split + 1, nullptr, 10));
-    }
+    ParseButtonOptions(text, name, ms);
     int button = ParseButton(name);
     if (!button)
         return "error unknown button " + name + ": use left, right or middle";
-    std::string outside = OutsideWindow(static_cast<int>(x), static_cast<int>(y));
+    std::string outside = OutsideWindow(point[0], point[1]);
     if (!outside.empty())
         return outside;
-    return ClickAt(static_cast<int>(x), static_cast<int>(y), button, std::clamp<unsigned>(ms, 30, kMaxHoldMs));
+    return ClickAt(point[0], point[1], button, std::clamp<unsigned>(ms, 30, kMaxHoldMs));
 }
 
 // UTF-8 to code points, with the escapes \n, \t and \\.
@@ -237,13 +239,7 @@ std::string Drag(const std::string& rest) {
         return "error give x0 y0 x1 y1 in pixels of the game window, then optionally left, right or middle and milliseconds";
     std::string name = "left";
     unsigned ms = 300;
-    if (*text == ' ') {
-        std::string options = text + 1;
-        size_t split = options.find(' ');
-        name = options.substr(0, split);
-        if (split != std::string::npos)
-            ms = static_cast<unsigned>(strtoul(options.c_str() + split + 1, nullptr, 10));
-    }
+    ParseButtonOptions(text, name, ms);
     int button = ParseButton(name);
     if (!button)
         return "error unknown button " + name + ": use left, right or middle";
@@ -347,7 +343,7 @@ std::string Answer(const std::string& command, const std::string& rest, std::vec
         return answer;
     }
     if (IsAdvanced(command) && !config.aiAdvancedFeatures)
-        return "error the advanced features are off: set config.aiAdvancedFeatures in example/config.cpp and rebuild the library";
+        return kAdvancedOff;
     if (IsInput(command) && !InputAllowed())
         return "error the player paused the input of the assistant in the AI Advanced Features window of the overlay";
     if (command == "screenshot")
