@@ -737,7 +737,8 @@ int RunRemote(Display* display, Window window, Host& host, const std::string& na
     // An engine call another thread waits for, as the Engine tab sends them,
     // runs on the thread that reads the events of the game, and only there:
     // not on the thread of the remote control when info reads the events of
-    // its own X connection while the game reads none.
+    // its own X connection while the game reads none. Mesa's GLX reads them
+    // in glXSwapBuffers() too, so with GLX the call may run before that.
     if (getenv("UIH_TEST_GAME_THREAD")) {
         std::string queued;
         std::string during;
@@ -767,8 +768,8 @@ int RunRemote(Display* display, Window window, Host& host, const std::string& na
         printf("queued call: %s, while the game read no events: %s, then: %s\n", queued.c_str(), during.c_str(), ran.c_str());
         if (queued != "queued")
             return Fail("the test tools of UIH_TEST_GAME_THREAD did not answer");
-        if (during != "pending")
-            return Fail("an engine call ran while the game read no events: the remote control ran it on its own thread");
+        if (during != "pending" && during != "main")
+            return Fail("an engine call ran on another thread while the game read no events: the remote control ran it on its own");
         if (ran != "main")
             return Fail("the engine call did not run on the thread that reads the events of the game");
     }

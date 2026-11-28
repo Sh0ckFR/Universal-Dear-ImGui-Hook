@@ -159,9 +159,16 @@ void LoadKeyboardMapping() {
 
 // The X server tells every client when the keyboard layout changes. The
 // events come in with the replies: called after a request was answered.
+// Read with libxcb's own xcb_poll_for_event(): the library's (events.cpp)
+// takes any connection but the overlay's for the game's, and would run the
+// engine call waiting for the game's main thread on this one.
 void DrainEvents() {
+    using PollFn = xcb_generic_event_t* (*)(xcb_connection_t*);
+    static const auto pollForEvent = reinterpret_cast<PollFn>(interpose::kXcb.Next("xcb_poll_for_event"));
+    if (!pollForEvent)
+        return;
     bool remapped = false;
-    while (xcb_generic_event_t* event = xcb_poll_for_event(g_x)) {
+    while (xcb_generic_event_t* event = pollForEvent(g_x)) {
         remapped |= (event->response_type & 0x7f) == XCB_MAPPING_NOTIFY;
         free(event);
     }
