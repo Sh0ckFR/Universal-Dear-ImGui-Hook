@@ -172,6 +172,13 @@ std::string CheckRemoteEngine(Client& client, const FakeEngine& fake, bool advan
         client.Request("engine get Game.Boss phase" + object).rfind("error " + EngineHex(alice) + " is not an object of Game.Boss", 0) != 0 ||
         client.Request("engine get Game.Player health " + EngineHex(reinterpret_cast<uintptr_t>(&fake))).rfind("error ", 0) != 0)
         return "engine get reads an object of another class, or memory that is not an object";
+    // Every field, each read where its own class put it: Game.Boss hides the
+    // speed of Game.Player with its own, after phase.
+    std::string all = payload("engine get Game.Boss * " + EngineHex(boss));
+    if (!has(all, EngineHex(position + 16) + "\tSystem.Int32\tspeed\t3\n") || !has(all, EngineHex(health + 4) + "\tSystem.Single\tspeed\t4.5\n") ||
+        !has(all, EngineHex(health) + "\tSystem.Int32\thealth\t500\n") || !has(all, "static\tSystem.Int32\ts_Count\t42\n") ||
+        has(all, "MaxHealth"))
+        return "engine get * does not read each field of a class and of its parents, or reads a hidden field through the other";
 
     int32_t value = 0;
     if (payload("engine set Game.Player health" + object + " 55") != "System.Int32 55" ||

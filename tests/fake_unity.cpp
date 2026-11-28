@@ -332,7 +332,8 @@ void* NewPlayer(Class* klass, const char* name, int32_t health, bool alive) {
     void* player = NewObject(klass);
     At<void*>(player, "m_CachedPtr") = alive ? malloc(16) : nullptr;
     At<int32_t>(player, "health") = health;
-    At<float>(player, "speed") = 4.5f;
+    // The speed of Game.Player, which Game.Boss hides with its own.
+    *reinterpret_cast<float*>(static_cast<uint8_t*>(player) + FieldNamed(g_player, "speed")->offset) = 4.5f;
     At<bool>(player, "alive") = true;
     At<int32_t>(player, "team") = 2;
     At<void*>(player, "playerName") = NewString(name);
@@ -403,11 +404,14 @@ struct Model {
         inventory->declaring = g_player;
         Class* boss = NewClass(game, "Game", "Boss", g_player);
         AddField(boss, "phase", &g_int32->type);
+        // As C# `new int speed;`: a field of the same name as one of Game.Player.
+        AddField(boss, "speed", &g_int32->type);
 
         void* alice = NewPlayer(g_player, "Alice", 100, true);
         void* bob = NewPlayer(g_player, "Bob", 80, true);
         At<void*>(alice, "target") = bob;
         void* theBoss = NewPlayer(boss, "Boss", 500, true);
+        At<int32_t>(theBoss, "speed") = 3;
         // The header of a player, but a name that is no string: not an object.
         void* decoy = NewPlayer(g_player, "Decoy", 1, true);
         At<void*>(decoy, "playerName") = calloc(1, 64);

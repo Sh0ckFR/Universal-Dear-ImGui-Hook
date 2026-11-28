@@ -1110,17 +1110,27 @@ uintptr_t ParseObject(const std::string& text) {
 }
 
 // Every field of the object and the static ones, its class's first: lines
-// <offset|static> <type> <name> <value>, separated by tabs.
+// <offset|static> <type> <name> <value>, separated by tabs. Each field is read
+// where its own class put it, even when a subclass declares one of the same name.
 std::string AllFields(const Runtime& runtime, Handle klass, uintptr_t object, std::vector<uint8_t>& payload) {
     std::string text;
+    // The instance fields need an object of the class.
+    Handle actual = object ? ObjectClass(runtime, object) : nullptr;
+    bool instance = actual && runtime.IsSubclassOf(actual, klass);
     for (Handle level : Lineage(runtime, klass)) {
         for (const Field& field : OwnFields(runtime, level)) {
+            if (field.flags & kFieldLiteral)
+                continue;
             Location location;
-            std::string error;
-            if (field.flags & kFieldLiteral || !Locate(runtime, klass, runtime.fieldName(field.field), object, location, error))
-                continue;
-            if (!location.isStatic && !object)
-                continue;
+            location.field = field;
+            location.klass = field.owner;
+            location.type = field.type;
+            location.isStatic = (field.flags & kFieldStatic) != 0;
+            if (!location.isStatic) {
+                if (!instance)
+                    continue;
+                location.address = object + field.offset;
+            }
             std::string value = location.isStatic ? FormatStatic(runtime, location) : FormatAt(runtime, location.type, location.address);
             std::replace(value.begin(), value.end(), '\t', ' ');
             std::replace(value.begin(), value.end(), '\n', ' ');
