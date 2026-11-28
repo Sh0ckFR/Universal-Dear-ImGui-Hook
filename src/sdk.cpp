@@ -1923,8 +1923,7 @@ std::string Generator::Run(const std::string& scopeText, std::vector<uint8_t>& p
                          " enums, " + std::to_string(functions_) + " functions, " + std::to_string(text.size()) + " bytes\n";
     for (const std::string& warning : warnings_)
         answer += warning + "\n";
-    payload.assign(answer.begin(), answer.end());
-    return "ok " + std::to_string(payload.size());
+    return Payload(answer, payload);
 }
 
 } // namespace

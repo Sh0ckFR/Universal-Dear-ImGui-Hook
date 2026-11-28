@@ -3,8 +3,11 @@
 #include "uih.h"
 
 #include <atomic>
+#include <cctype>
+#include <cinttypes>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -145,6 +148,60 @@ bool StoppingToResume();
 void DestroyContext();
 // Called on the thread where work run by Guarded() raised an exception.
 void OnFault(unsigned long code);
+
+// Text of the remote commands ---------------------------------------------
+
+// 0x and the lowercase hexadecimal digits of `value`.
+inline std::string Hex(uintptr_t value) {
+    char text[32];
+    snprintf(text, sizeof(text), "0x%" PRIxPTR, value);
+    return text;
+}
+
+// Two lowercase hexadecimal digits per byte, `separator` between them.
+inline std::string HexBytes(const uint8_t* bytes, size_t size, const char* separator) {
+    std::string text;
+    char byte[4];
+    for (size_t i = 0; i < size; ++i) {
+        snprintf(byte, sizeof(byte), "%02x", bytes[i]);
+        if (i)
+            text += separator;
+        text += byte;
+    }
+    return text;
+}
+
+// ASCII letters in lowercase.
+inline std::string Lower(std::string text) {
+    for (char& c : text)
+        c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
+// The code point in UTF-8.
+inline void AppendUtf8(std::string& out, uint32_t point) {
+    if (point < 0x80) {
+        out += static_cast<char>(point);
+    } else if (point < 0x800) {
+        out += static_cast<char>(0xc0 | point >> 6);
+        out += static_cast<char>(0x80 | (point & 0x3f));
+    } else if (point < 0x10000) {
+        out += static_cast<char>(0xe0 | point >> 12);
+        out += static_cast<char>(0x80 | (point >> 6 & 0x3f));
+        out += static_cast<char>(0x80 | (point & 0x3f));
+    } else {
+        out += static_cast<char>(0xf0 | point >> 18);
+        out += static_cast<char>(0x80 | (point >> 12 & 0x3f));
+        out += static_cast<char>(0x80 | (point >> 6 & 0x3f));
+        out += static_cast<char>(0x80 | (point & 0x3f));
+    }
+}
+
+// The answer of a command whose text goes to `payload`: ok and its size.
+inline std::string Payload(const std::string& text, std::vector<uint8_t>& payload) {
+    payload.assign(text.begin(), text.end());
+    return "ok " + std::to_string(payload.size());
+}
 
 // Implemented once per platform -------------------------------------------
 
@@ -381,6 +438,11 @@ bool WakeGameThread();
 // switches of the "AI Advanced Features" window, on until the player turns them off.
 bool InputAllowed();
 bool MemoryAllowed();
+// The answers of the commands that a setting or a switch of the window turns off.
+inline constexpr char kMemoryOff[] = "error memory access is off: set config.remoteMemory in example/config.cpp and rebuild the library";
+inline constexpr char kAdvancedOff[] =
+    "error the advanced features are off: set config.aiAdvancedFeatures in example/config.cpp and rebuild the library";
+inline constexpr char kMemoryPaused[] = "error the player paused the memory tools in the AI Advanced Features window of the overlay";
 // Shows a command of the assistant and its answer in the window.
 void RecordActivity(const std::string& line, const std::string& answer);
 // The watch list and the instruction watch: false when `command` is not one of their commands.

@@ -213,7 +213,6 @@ int32_t StructAlignment(const Unreal& ue, uintptr_t type);
 void BoolLayout(const Unreal& ue, const Property& property, uint8_t& byteOffset, uint8_t& mask);
 
 // Text
-std::string Lower(std::string text);
 // A name of the protocol: as it is, or quoted when it has spaces or quotes.
 std::string QuoteName(const std::string& name);
 

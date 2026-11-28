@@ -123,12 +123,6 @@ const std::vector<LoadedModule>& Modules() {
     return g_modules;
 }
 
-std::string Hex(uintptr_t value) {
-    char text[32];
-    snprintf(text, sizeof(text), "0x%" PRIxPTR, value);
-    return text;
-}
-
 std::string Shorten(const std::string& text) { return text.size() > kMaxShown ? text.substr(0, kMaxShown) + "..." : text; }
 
 std::string EscapeLine(const std::string& text) {
@@ -189,8 +183,7 @@ std::string ChatCommand(const std::string& rest, std::vector<uint8_t>& payload) 
         for (const std::string& line : g_outbox)
             lines += line + "\n";
         g_outbox.clear();
-        payload.assign(lines.begin(), lines.end());
-        return "ok " + std::to_string(payload.size());
+        return Payload(lines, payload);
     }
     if (action == "status") {
         Truncate(text, kMaxShown);
@@ -293,8 +286,7 @@ std::string WatchCommand(const std::string& rest, std::vector<uint8_t>& payload)
                     (read ? FormatValue(bytes, watch.type) : "?") + " frozen=" + (watch.frozen ? "1" : "0") + (watch.label.empty() ? "" : " " + watch.label) +
                     "\n";
         }
-        payload.assign(text.begin(), text.end());
-        return "ok " + std::to_string(payload.size());
+        return Payload(text, payload);
     }
     return "error use watch add, watch remove, watch clear or watch list";
 }
@@ -319,10 +311,7 @@ std::string HitsText() {
     std::string text;
     for (const InstructionHit& hit : InstructionHits()) {
         uint8_t before[16] = {};
-        char bytes[16 * 3 + 1] = {};
-        if (ReadMemory(hit.next - sizeof(before), before, sizeof(before)))
-            for (size_t i = 0; i < sizeof(before); ++i)
-                snprintf(bytes + i * 3, 4, i + 1 < sizeof(before) ? "%02x " : "%02x", before[i]);
+        std::string bytes = ReadMemory(hit.next - sizeof(before), before, sizeof(before)) ? HexBytes(before, sizeof(before), " ") : "";
         std::string instruction = InstructionBefore(hit.next);
         text += Hex(hit.next) + " " + LocateAddress(hit.next, modules) + " " + std::to_string(hit.count) + " " + bytes +
                 (instruction.empty() ? "" : " ; " + instruction) + "\n";
@@ -384,8 +373,7 @@ std::string WritesCommand(const std::string& rest, std::vector<uint8_t>& payload
     }
     if (action == "results") {
         std::string text = HitsText();
-        payload.assign(text.begin(), text.end());
-        return "ok " + std::to_string(payload.size());
+        return Payload(text, payload);
     }
     return "error use writes start, writes stop or writes results";
 }
@@ -916,13 +904,13 @@ bool HandleAdvanced(const std::string& command, const std::string& rest, std::ve
         return false;
     const Config& config = GetConfig();
     if (!config.aiAdvancedFeatures)
-        answer = "error the advanced features are off: set config.aiAdvancedFeatures in example/config.cpp and rebuild the library";
+        answer = kAdvancedOff;
     else if (command == "chat")
         answer = ChatCommand(rest, payload);
     else if (!config.remoteMemory)
-        answer = "error memory access is off: set config.remoteMemory in example/config.cpp and rebuild the library";
+        answer = kMemoryOff;
     else if (!MemoryAllowed())
-        answer = "error the player paused the memory tools in the AI Advanced Features window of the overlay";
+        answer = kMemoryPaused;
     else if (command == "watch")
         answer = WatchCommand(rest, payload);
     else if (command == "writes")

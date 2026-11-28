@@ -108,12 +108,6 @@ struct Heap {
 
 // Text --------------------------------------------------------------------
 
-std::string Hex(uintptr_t value) {
-    char text[32];
-    snprintf(text, sizeof(text), "0x%" PRIxPTR, value);
-    return text;
-}
-
 // The next word of a command: up to a space, or between double quotes, in
 // which \" and \\ stand for a quote and a backslash.
 std::string NextWord(const std::string& text, size_t& at) {
@@ -140,29 +134,6 @@ std::string Rest(const std::string& text, size_t at) {
     std::string rest = text.substr(std::min(at, text.size()));
     rest.erase(0, rest.find_first_not_of(' '));
     return rest;
-}
-
-std::string Payload(const std::string& text, std::vector<uint8_t>& payload) {
-    payload.assign(text.begin(), text.end());
-    return "ok " + std::to_string(payload.size());
-}
-
-void AppendUtf8(std::string& out, uint32_t point) {
-    if (point < 0x80) {
-        out += static_cast<char>(point);
-    } else if (point < 0x800) {
-        out += static_cast<char>(0xc0 | (point >> 6));
-        out += static_cast<char>(0x80 | (point & 0x3f));
-    } else if (point < 0x10000) {
-        out += static_cast<char>(0xe0 | (point >> 12));
-        out += static_cast<char>(0x80 | ((point >> 6) & 0x3f));
-        out += static_cast<char>(0x80 | (point & 0x3f));
-    } else {
-        out += static_cast<char>(0xf0 | (point >> 18));
-        out += static_cast<char>(0x80 | ((point >> 12) & 0x3f));
-        out += static_cast<char>(0x80 | ((point >> 6) & 0x3f));
-        out += static_cast<char>(0x80 | (point & 0x3f));
-    }
 }
 
 std::string FromUtf16(const uint16_t* units, size_t count) {
@@ -1623,12 +1594,6 @@ bool GlobalOf(const Unreal& ue, uintptr_t address, Global& global) {
     }
     (void)ue;
     return false;
-}
-
-std::string Lower(std::string text) {
-    for (char& c : text)
-        c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-    return text;
 }
 
 std::string QuoteName(const std::string& name) {
