@@ -177,6 +177,7 @@ if(WIN32)
     uih_add_host_test(d3d11_float --api d3d11 --format float --capture)
     uih_add_host_test(d3d12_float --api d3d12 --format float --capture)
     uih_add_host_test(d3d12_hdr10 --api d3d12 --format hdr10 --capture --inject-at 0)
+    uih_add_host_test(d3d12_hdr10_off --api d3d12 --format hdr10 --hdr-off --capture --inject-at 0)
     uih_add_host_test(d3d11_c_api --api d3d11 --c-api --capture)
     # The measure only runs: the CI renders without a GPU.
     uih_add_host_test(d3d11_bench --api d3d11 --bench 200)
