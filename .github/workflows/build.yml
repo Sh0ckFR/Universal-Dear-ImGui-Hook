@@ -13,6 +13,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Read-only token for every job; the release job asks for more.
+permissions:
+  contents: read
+
 jobs:
   msvc:
     name: MSVC ${{ matrix.arch }}
@@ -36,6 +40,7 @@ jobs:
         with:
           name: Universal-ImGui-Hook-msvc-${{ matrix.arch }}
           path: build/Release/Universal-ImGui-Hook.dll
+          if-no-files-found: error
       # The same library with some settings on, released as -remote, -memory,
       # -advanced and -ai (see example/config.cpp).
       - name: Build the variants
@@ -53,18 +58,22 @@ jobs:
         with:
           name: Universal-ImGui-Hook-msvc-${{ matrix.arch }}-remote
           path: variants/remote/Universal-ImGui-Hook.dll
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: Universal-ImGui-Hook-msvc-${{ matrix.arch }}-memory
           path: variants/memory/Universal-ImGui-Hook.dll
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: Universal-ImGui-Hook-msvc-${{ matrix.arch }}-advanced
           path: variants/advanced/Universal-ImGui-Hook.dll
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: Universal-ImGui-Hook-msvc-${{ matrix.arch }}-ai
           path: variants/ai/Universal-ImGui-Hook.dll
+          if-no-files-found: error
 
   # The CTest suite on a runner without GPU: WARP for Direct3D, Mesa's
   # llvmpipe and lavapipe for OpenGL and Vulkan.
@@ -213,11 +222,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-26.04
             arch: x86_64
             preset: mingw-x64
             packages: ninja-build g++-mingw-w64-x86-64
-          - os: ubuntu-latest
+          - os: ubuntu-26.04
             arch: i686
             preset: mingw-x86
             packages: ninja-build g++-mingw-w64-i686
@@ -244,7 +253,7 @@ jobs:
       - name: Check the proxy export
         run: ${{ matrix.arch }}-w64-mingw32-objdump -p build/${{ matrix.preset }}/Universal-ImGui-Hook.dll | grep -E ' DirectInput8Create$'
       - uses: actions/upload-artifact@v7
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-26.04'
         with:
           name: Universal-ImGui-Hook-mingw-${{ matrix.arch }}
           path: build/${{ matrix.preset }}/Universal-ImGui-Hook.dll
@@ -418,6 +427,8 @@ jobs:
           if readelf -d build/linux/Universal-ImGui-Hook.so | grep -E 'libstdc\+\+|libgcc_s'; then exit 1; fi
           required=$(objdump -T build/linux/Universal-ImGui-Hook.so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
           echo "$required"
+          # Nothing found means objdump failed, not an old enough glibc.
+          test -n "$required"
           test "$(printf '%s\n' "$required" GLIBC_2.28 | sort -V | tail -n 1)" = GLIBC_2.28
       - name: Test
         shell: bash
@@ -429,6 +440,7 @@ jobs:
         with:
           name: Universal-ImGui-Hook-linux-${{ matrix.arch }}
           path: build/linux/Universal-ImGui-Hook.so
+          if-no-files-found: error
       # The same library with some settings on, released as -remote, -memory,
       # -advanced and -ai (see example/config.cpp).
       - name: Build the variants
@@ -445,18 +457,22 @@ jobs:
         with:
           name: Universal-ImGui-Hook-linux-${{ matrix.arch }}-remote
           path: variants/remote/Universal-ImGui-Hook.so
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: Universal-ImGui-Hook-linux-${{ matrix.arch }}-memory
           path: variants/memory/Universal-ImGui-Hook.so
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: Universal-ImGui-Hook-linux-${{ matrix.arch }}-advanced
           path: variants/advanced/Universal-ImGui-Hook.so
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: Universal-ImGui-Hook-linux-${{ matrix.arch }}-ai
           path: variants/ai/Universal-ImGui-Hook.so
+          if-no-files-found: error
       # The library with the remote control on, for games-linux: not released.
       - uses: actions/upload-artifact@v7
         with:
@@ -698,7 +714,7 @@ jobs:
   # sources of the two build systems.
   docs:
     name: Docs and sources
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -708,12 +724,14 @@ jobs:
       # fails to link on one side only: as when a merge drops a line.
       - name: Check CMake and the Visual Studio solution build the same sources
         run: python3 tests/check_sources.py
+      - name: Compile the Python scripts
+        run: python3 -m py_compile remote/*.py tests/*.py
 
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [msvc, windows-tests, solution, mingw, linux, linux-sanitizers, linux-portable, games-linux, games-windows, consumer, docs]
-    runs-on: ubuntu-latest
+    needs: [msvc, windows-tests, solution, mingw, linux, linux-sanitizers, linux-wayland, linux-portable, games-linux, games-windows, games-wine, consumer, docs]
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: write
@@ -731,6 +749,9 @@ jobs:
           for file in artifacts/Universal-ImGui-Hook-msvc-*/Universal-ImGui-Hook.dll artifacts/Universal-ImGui-Hook-linux-*/Universal-ImGui-Hook.so; do
             cp "$file" "release/$(basename "$(dirname "$file")").${file##*.}"
           done
+          # 5 libraries for each of msvc x64 and Win32, linux x86_64 and aarch64.
+          count=$(ls release | wc -l)
+          if [ "$count" -ne 20 ]; then echo "::error::$count libraries instead of 20"; exit 1; fi
           (cd release && sha256sum Universal-ImGui-Hook-* > SHA256SUMS && cat SHA256SUMS)
           ls -l release
       - uses: actions/attest-build-provenance@v4
@@ -754,7 +775,7 @@ jobs:
             fi
           fi
           cat highlights.md
-      - uses: softprops/action-gh-release@v3
+      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           files: release/*
           body_path: highlights.md
