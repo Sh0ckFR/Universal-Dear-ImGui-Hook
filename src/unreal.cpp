@@ -1148,7 +1148,7 @@ const MemberIndex& Members(Unreal& ue) {
         const TypeEntry& type = types[i];
         if (strcmp(type.kind, "enum") == 0)
             continue;
-        for (const Property& property : OwnProperties(ue, type.object))
+        for (const Property& property : PropertyNames(ue, type.object))
             g_members.members.push_back({i, property.address, false, property.name});
         if (strcmp(type.kind, "class") == 0)
             for (uintptr_t function : Functions(ue, type.object))
@@ -1607,14 +1607,19 @@ std::string QuoteName(const std::string& name) {
 }
 
 // The text of the FName at `address`: ComparisonIndex, then Number.
-std::string NameAt(Unreal& ue, uintptr_t address) {
-    uint32_t parts[2] = {};
-    if (!ReadMemory(address, parts, sizeof(parts)))
-        return "";
+// An FName already read: its entry, then its number.
+std::string NameOf(Unreal& ue, const uint32_t (&parts)[2]) {
     std::string name = NameEntry(ue, parts[0]);
     if (parts[1] && !name.empty())
         name += "_" + std::to_string(parts[1] - 1);
     return name;
+}
+
+std::string NameAt(Unreal& ue, uintptr_t address) {
+    uint32_t parts[2] = {};
+    if (!ReadMemory(address, parts, sizeof(parts)))
+        return "";
+    return NameOf(ue, parts);
 }
 
 std::string ObjectName(Unreal& ue, uintptr_t object) { return NameAt(ue, object + ue.nameOffset); }
@@ -1755,6 +1760,28 @@ Property Describe(Unreal& ue, uintptr_t address, uintptr_t owner) {
     Property property;
     property.address = address;
     property.owner = owner;
+    // Every member read at once: a read is a system call. Member by member
+    // when the whole header cannot be read, as before.
+    bool fields = ue.childPropertiesOffset != 0;
+    size_t nameAt = fields ? ue.fieldNameOffset : ue.nameOffset;
+    size_t classAt = fields ? ue.fieldClassOffset : ue.classOffset;
+    size_t end = std::max({nameAt + 8, classAt + P, ue.offsetOffset + 4, ue.elementSizeOffset + 4, ue.propertyFlagsOffset ? ue.propertyFlagsOffset + 8 : 0});
+    uint8_t header[0x100];
+    if (address && ue.elementSizeOffset >= 4 && end <= sizeof(header) && ReadMemory(address, header, end)) {
+        auto member = [&](size_t at, auto& value) { memcpy(&value, header + at, sizeof(value)); };
+        uint32_t name[2] = {};
+        uintptr_t kind = 0;
+        member(nameAt, name);
+        member(classAt, kind);
+        property.name = NameOf(ue, name);
+        property.kind = fields ? NameAt(ue, kind) : ObjectName(ue, kind);
+        member(ue.offsetOffset, property.offset);
+        member(ue.elementSizeOffset, property.size);
+        member(ue.elementSizeOffset - 4, property.arrayDim);
+        if (ue.propertyFlagsOffset)
+            member(ue.propertyFlagsOffset, property.flags);
+        return property;
+    }
     if (ue.childPropertiesOffset) {
         property.name = NameAt(ue, address + ue.fieldNameOffset);
         property.kind = NameAt(ue, Ptr(address + ue.fieldClassOffset));
@@ -1773,21 +1800,41 @@ Property Describe(Unreal& ue, uintptr_t address, uintptr_t owner) {
     return property;
 }
 
-std::vector<Property> OwnProperties(Unreal& ue, uintptr_t type) {
+// The properties of `type` without its parents', each made by `describe`
+// from its address: before 4.25, the other fields of Children are left out.
+template <typename Describer>
+std::vector<Property> WalkProperties(Unreal& ue, uintptr_t type, Describer describe) {
     std::vector<Property> properties;
     if (ue.childPropertiesOffset) {
         uintptr_t field = Ptr(type + ue.childPropertiesOffset);
         for (int i = 0; field && i < 4096; ++i, field = Ptr(field + ue.fieldNextOffset))
-            properties.push_back(Describe(ue, field, type));
+            properties.push_back(describe(field));
     } else {
         uintptr_t field = Ptr(type + ue.childrenOffset);
         for (int i = 0; field && i < 4096; ++i, field = Ptr(field + ue.fieldNext)) {
-            Property property = Describe(ue, field, type);
+            Property property = describe(field);
             if (IsPropertyKind(property.kind))
                 properties.push_back(property);
         }
     }
     return properties;
+}
+
+std::vector<Property> OwnProperties(Unreal& ue, uintptr_t type) {
+    return WalkProperties(ue, type, [&](uintptr_t field) { return Describe(ue, field, type); });
+}
+
+// Their addresses and names only, for the index of engine search. Before
+// 4.25, Describe() reads the kind with them in fewer reads than one by one.
+std::vector<Property> PropertyNames(Unreal& ue, uintptr_t type) {
+    return WalkProperties(ue, type, [&](uintptr_t field) {
+        if (!ue.childPropertiesOffset)
+            return Describe(ue, field, type);
+        Property property;
+        property.address = field;
+        property.name = NameAt(ue, field + ue.fieldNameOffset);
+        return property;
+    });
 }
 
 std::vector<Property> Parameters(Unreal& ue, uintptr_t function) {

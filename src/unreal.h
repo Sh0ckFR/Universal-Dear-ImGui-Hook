@@ -192,6 +192,8 @@ struct EnumValue {
 Property Describe(Unreal& ue, uintptr_t address, uintptr_t owner);
 // The properties a struct, class or function declares itself, in order.
 std::vector<Property> OwnProperties(Unreal& ue, uintptr_t type);
+// The same properties with their addresses and names only, in fewer reads.
+std::vector<Property> PropertyNames(Unreal& ue, uintptr_t type);
 // The parameters of a function, its return value included: the properties with CPF_Parm.
 std::vector<Property> Parameters(Unreal& ue, uintptr_t function);
 std::vector<uintptr_t> Functions(Unreal& ue, uintptr_t type);
