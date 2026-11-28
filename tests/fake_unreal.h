@@ -32,3 +32,7 @@ bool StartFakeUnreal(int generation, FakeUnreal& fake);
 // The thread of the last call of ProcessEvent, 0 before the first, and the number of calls.
 uint64_t FakeUnrealCallThread();
 int FakeUnrealCalls();
+// With `loop`, the parents of GamePlayer and BP_Hero_C, and those of Vector and
+// Transform, point at each other, as in corrupt or freed memory; without, they
+// are put back.
+void FakeUnrealLoopParents(bool loop);

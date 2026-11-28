@@ -811,8 +811,8 @@ std::string FormatObject(Unreal& ue, uintptr_t object) {
 // The properties of a struct and of its parents, the parents' first.
 std::vector<Property> AllProperties(Unreal& ue, uintptr_t type) {
     std::vector<Property> fields;
-    for (int level = 0; type && level < 16; ++level, type = SuperOf(ue, type)) {
-        std::vector<Property> own = OwnProperties(ue, type);
+    for (uintptr_t level : Lineage(ue, type, 16)) {
+        std::vector<Property> own = OwnProperties(ue, level);
         fields.insert(fields.begin(), own.begin(), own.end());
     }
     return fields;
@@ -1213,9 +1213,7 @@ std::string DescribeType(Unreal& ue, const std::string& rest, std::vector<uint8_
             text += "  " + std::to_string(value.value) + " " + QuoteName(value.name) + "\n";
         return Payload(text, payload);
     }
-    std::vector<uintptr_t> lineage;
-    for (uintptr_t level = type.object; level && lineage.size() < 64; level = SuperOf(ue, level))
-        lineage.push_back(level);
+    std::vector<uintptr_t> lineage = Lineage(ue, type.object);
     for (size_t i = 1; i < lineage.size(); ++i)
         text += " : " + ObjectName(ue, lineage[i]);
     text += " (" + type.package + ")\nproperties:\n";
@@ -1288,7 +1286,7 @@ std::string AllValues(Unreal& ue, const TypeEntry& type, const std::string& obje
     if (!CheckObject(ue, type, objectText, object, error))
         return error;
     std::string text;
-    for (uintptr_t level = type.object; level; level = SuperOf(ue, level)) {
+    for (uintptr_t level : Lineage(ue, type.object)) {
         for (const Property& property : OwnProperties(ue, level)) {
             std::string suffix;
             char offset[16];
@@ -1624,6 +1622,16 @@ uintptr_t ClassOf(const Unreal& ue, uintptr_t object) { return Ptr(object + ue.c
 uintptr_t OuterOf(const Unreal& ue, uintptr_t object) { return Ptr(object + ue.outerOffset); }
 uintptr_t SuperOf(const Unreal& ue, uintptr_t type) { return Ptr(type + ue.superOffset); }
 
+std::vector<uintptr_t> Lineage(const Unreal& ue, uintptr_t type, size_t limit) {
+    std::vector<uintptr_t> lineage;
+    for (uintptr_t level = type; level && lineage.size() < limit; level = SuperOf(ue, level)) {
+        if (std::find(lineage.begin(), lineage.end(), level) != lineage.end())
+            break;
+        lineage.push_back(level);
+    }
+    return lineage;
+}
+
 int32_t ObjectCount(const Unreal& ue) {
     int32_t count = ue.numElements ? Int(ue.numElements, 0) : 0;
     return count > 0 ? count : INT_MAX;
@@ -1916,8 +1924,9 @@ bool FindType(Unreal& ue, const std::string& text, TypeEntry& found, std::string
 
 // The property of `type` or of its parents.
 bool FindProperty(Unreal& ue, uintptr_t type, const std::string& name, Property& found) {
+    std::vector<uintptr_t> lineage = Lineage(ue, type);
     for (bool exact : {true, false})
-        for (uintptr_t level = type; level; level = SuperOf(ue, level))
+        for (uintptr_t level : lineage)
             for (const Property& property : OwnProperties(ue, level))
                 if (exact ? property.name == name : Lower(property.name) == Lower(name)) {
                     found = property;
@@ -1927,8 +1936,9 @@ bool FindProperty(Unreal& ue, uintptr_t type, const std::string& name, Property&
 }
 
 uintptr_t FindFunction(Unreal& ue, uintptr_t type, const std::string& name) {
+    std::vector<uintptr_t> lineage = Lineage(ue, type);
     for (bool exact : {true, false})
-        for (uintptr_t level = type; level; level = SuperOf(ue, level))
+        for (uintptr_t level : lineage)
             for (uintptr_t function : Functions(ue, level)) {
                 std::string own = ObjectName(ue, function);
                 if (exact ? own == name : Lower(own) == Lower(name))

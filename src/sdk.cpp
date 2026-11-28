@@ -1446,7 +1446,7 @@ void Generator::Include(uintptr_t object) {
     // The parents first: C++ needs a class's base before the class.
     if (kind == "class")
         Include(SuperOf(ue_, object));
-    for (uintptr_t level = object; level; level = kind == "struct" ? SuperOf(ue_, level) : 0)
+    for (uintptr_t level : kind == "struct" ? Lineage(ue_, object) : std::vector<uintptr_t>{object})
         for (const Property& property : OwnProperties(ue_, level))
             IncludeUses(property);
     if (kind == "class")
@@ -1610,7 +1610,7 @@ void Generator::WriteStruct(std::string& out, Type& type) {
            "); return t.Get(); }\n";
     std::set<std::string> used = {type.cpp};
     std::vector<Property> members;
-    for (uintptr_t level = type.entry.object; level; level = SuperOf(ue_, level)) {
+    for (uintptr_t level : Lineage(ue_, type.entry.object)) {
         std::vector<Property> own = OwnProperties(ue_, level);
         members.insert(members.begin(), own.begin(), own.end());
     }
