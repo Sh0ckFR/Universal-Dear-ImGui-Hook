@@ -151,6 +151,10 @@ std::string ObjectName(Unreal& ue, uintptr_t object);
 uintptr_t ClassOf(const Unreal& ue, uintptr_t object);
 uintptr_t OuterOf(const Unreal& ue, uintptr_t object);
 uintptr_t SuperOf(const Unreal& ue, uintptr_t type);
+// `type` then its parents, at most `limit`: a chain in corrupt or freed memory
+// can loop, so it also stops where it comes back to a type it already holds.
+constexpr size_t kMaxLineage = 64;
+std::vector<uintptr_t> Lineage(const Unreal& ue, uintptr_t type, size_t limit = kMaxLineage);
 bool IsObject(const Unreal& ue, uintptr_t address);
 bool IsA(const Unreal& ue, uintptr_t type, uintptr_t ancestor);
 std::string PackageOf(Unreal& ue, uintptr_t object);
@@ -188,6 +192,8 @@ struct EnumValue {
 Property Describe(Unreal& ue, uintptr_t address, uintptr_t owner);
 // The properties a struct, class or function declares itself, in order.
 std::vector<Property> OwnProperties(Unreal& ue, uintptr_t type);
+// The same properties with their addresses and names only, in fewer reads.
+std::vector<Property> PropertyNames(Unreal& ue, uintptr_t type);
 // The parameters of a function, its return value included: the properties with CPF_Parm.
 std::vector<Property> Parameters(Unreal& ue, uintptr_t function);
 std::vector<uintptr_t> Functions(Unreal& ue, uintptr_t type);
@@ -213,7 +219,6 @@ int32_t StructAlignment(const Unreal& ue, uintptr_t type);
 void BoolLayout(const Unreal& ue, const Property& property, uint8_t& byteOffset, uint8_t& mask);
 
 // Text
-std::string Lower(std::string text);
 // A name of the protocol: as it is, or quoted when it has spaces or quotes.
 std::string QuoteName(const std::string& name);
 

@@ -143,12 +143,6 @@ std::string Word(const std::string& text) {
     return out + "\"";
 }
 
-std::string Lowered(std::string text) {
-    for (char& c : text)
-        c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-    return text;
-}
-
 std::vector<std::string> Lines(const std::string& text) {
     std::vector<std::string> lines;
     size_t start = 0;
@@ -263,7 +257,7 @@ bool IsJsonLiteral(const std::string& value) {
 std::string JsonValue(const Parameter& parameter, std::string value) {
     value.erase(0, value.find_first_not_of(' '));
     value.erase(value.find_last_not_of(' ') + 1);
-    std::string type = Lowered(parameter.type);
+    std::string type = Lower(parameter.type);
     bool text = type == "fstring" || type == "fname" || type == "ftext" || type == "string" || type == "system.string";
     if (!value.empty() && (value[0] == '{' || value[0] == '[' || value[0] == '"'))
         return value;
@@ -554,8 +548,8 @@ void Collect(View& view) {
                 TypeItem item;
                 item.package = line.substr(0, space);
                 item.name = line.substr(space + 1);
-                item.lowerName = Lowered(item.name);
-                item.lowerPackage = Lowered(item.package);
+                item.lowerName = Lower(item.name);
+                item.lowerPackage = Lower(item.package);
                 view.types.push_back(item);
             }
         view.appliedFilter = "\x01";
@@ -701,7 +695,7 @@ void DrawTypes(View& view) {
     ImGui::InputTextWithHint("##filter", hint, view.filter, sizeof(view.filter));
     if (view.mode != kListTypes)
         return DrawResults(view);
-    std::string filter = Lowered(view.filter);
+    std::string filter = Lower(view.filter);
     if (filter != view.appliedFilter) {
         view.appliedFilter = filter;
         view.filtered.clear();

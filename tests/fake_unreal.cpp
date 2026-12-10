@@ -171,6 +171,10 @@ void* GNames;
 // Kept, so that the globals stay as they are written.
 void* volatile g_keep[3] = {&GUObjectArray, &NamePoolData, &GNames};
 
+// For FakeUnrealLoopParents(): the offset of SuperStruct and the types it changes.
+size_t g_superStruct = 0;
+uintptr_t g_player = 0, g_playerParent = 0, g_hero = 0, g_vector = 0, g_transform = 0;
+
 // What the code that registers the classes names in UTF-16, and the branch of the engine.
 volatile char16_t g_scriptPackage[32];
 volatile char16_t g_branch[32];
@@ -645,6 +649,8 @@ bool StartFakeUnreal(int generation, FakeUnreal& fake) {
     fake.dave = makePlayer("Dave", 1, 90, 0, hero);
     B::Put<float>(fake.dave + 0x15c, 50.0f);
 
+    g_superStruct = b.superStruct;
+    g_player = player, g_playerParent = pawn, g_hero = hero, g_vector = vector, g_transform = transform;
     SetUtf16(g_scriptPackage, "/Script/CoreUObject");
     SetUtf16(g_branch, generation == 5 ? "++UE5+Release-5.8" : "++UE4+Release-4.22");
     return g_keep[0] != nullptr;
@@ -653,3 +659,10 @@ bool StartFakeUnreal(int generation, FakeUnreal& fake) {
 uint64_t FakeUnrealCallThread() { return g_callThread; }
 
 int FakeUnrealCalls() { return g_nativeCalls + g_scriptCalls; }
+
+void FakeUnrealLoopParents(bool loop) {
+    memcpy(reinterpret_cast<void*>(g_player + g_superStruct), loop ? &g_hero : &g_playerParent, sizeof(uintptr_t));
+    uintptr_t none = 0;
+    memcpy(reinterpret_cast<void*>(g_vector + g_superStruct), loop ? &g_transform : &none, sizeof(uintptr_t));
+    memcpy(reinterpret_cast<void*>(g_transform + g_superStruct), loop ? &g_vector : &none, sizeof(uintptr_t));
+}

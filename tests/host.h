@@ -52,8 +52,12 @@ struct Options {
     bool capture = false;
     bool deviceProcAddr = false;
     bool decoyQueue = false;
-    // "srgb" or "float": a back buffer that stores linear values.
+    // "srgb" or "float": a back buffer that stores linear values. "hdr10"
+    // (D3D12): a 10-bit swap chain set to the PQ color space.
     std::string format;
+    // With --format hdr10: once the overlay showed, the hook stops, the host
+    // turns HDR off, and the hook starts again.
+    bool hdrOff = false;
     // "raw" or "directinput" on Windows, "x11" or "wayland" on Linux: checks
     // the input the host reads while the menu is open.
     std::string input;
@@ -137,6 +141,10 @@ struct Options {
     // with this API in a new window, as games that draw their splash screen
     // with another API do.
     std::string switchApi;
+    // A second window presents with this API on a thread of its own while the
+    // first one presents with --api on another, and the focus moves the
+    // overlay between them, as a game with a launcher or tool window does.
+    std::string presentRace;
     // D3D12: the GPU runs each frame of the host this long after it was
     // submitted, as a busy GPU does, so the frames of the overlay are still in
     // flight when the next one starts. 0 without it.
@@ -182,6 +190,9 @@ struct Host {
     virtual bool RecreateContext() { return false; }
     // False when the textures of RecreateContext() were deleted or changed.
     virtual bool TexturesIntact() { return true; }
+    // Sets the HDR10 swap chain to the default SDR color space, as a game
+    // does when the player turns HDR off. False when the host cannot.
+    virtual bool TurnHdrOff() { return false; }
     // Errors reported by the validation layers enabled for the test, 0 without them.
     virtual int ValidationErrors() const { return 0; }
 };

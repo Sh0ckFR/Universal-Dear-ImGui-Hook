@@ -630,9 +630,12 @@ int RunRemote(Display* display, Window window, Host& host, const std::string& na
     int dragPresses = 0;
     int dragMoves = 0;
     int dragReleases = 0;
+    // While set, frames render without reading the events of the window.
+    std::atomic<bool> holdEvents{false};
+    std::atomic<int> frames{0};
     XSelectInput(display, window, StructureNotifyMask | KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask);
     auto frame = [&] {
-        while (XPending(display)) {
+        while (!holdEvents && XPending(display)) {
             XEvent event;
             XNextEvent(display, &event);
             if ((event.type == KeyPress || event.type == KeyRelease) && XLookupKeysym(&event.xkey, 0) == XK_u)
@@ -657,6 +660,7 @@ int RunRemote(Display* display, Window window, Host& host, const std::string& na
                 XRefreshKeyboardMapping(&event.xmapping);
         }
         host.Frame();
+        ++frames;
         usleep(5000);
     };
     for (int i = 0; i < 30; ++i)
@@ -729,6 +733,46 @@ int RunRemote(Display* display, Window window, Host& host, const std::string& na
         return Fail(advancedFailure.c_str());
     if (after < before + 1000)
         return Fail("the message of the assistant is not drawn");
+
+    // An engine call another thread waits for, as the Engine tab sends them,
+    // runs on the thread that reads the events of the game, and only there:
+    // not on the thread of the remote control when info reads the events of
+    // its own X connection while the game reads none. Mesa's GLX reads them
+    // in glXSwapBuffers() too, so with GLX the call may run before that.
+    if (getenv("UIH_TEST_GAME_THREAD")) {
+        std::string queued;
+        std::string during;
+        std::string ran;
+        WhileRendering(
+            [&] {
+                RemoteClient client;
+                if (!client.Open())
+                    return;
+                holdEvents = true;
+                for (int held = frames + 2; frames < held;)
+                    usleep(1000);
+                queued = RemotePayload(client, client.Request("tool test_queue_call"));
+                usleep(200000);
+                client.Request("info");
+                usleep(100000);
+                during = RemotePayload(client, client.Request("tool test_queued_call"));
+                holdEvents = false;
+                for (int i = 0; i < 100; ++i) {
+                    ran = RemotePayload(client, client.Request("tool test_queued_call"));
+                    if (ran != "pending")
+                        break;
+                    usleep(50000);
+                }
+            },
+            frame);
+        printf("queued call: %s, while the game read no events: %s, then: %s\n", queued.c_str(), during.c_str(), ran.c_str());
+        if (queued != "queued")
+            return Fail("the test tools of UIH_TEST_GAME_THREAD did not answer");
+        if (during != "pending" && during != "main")
+            return Fail("an engine call ran on another thread while the game read no events: the remote control ran it on its own");
+        if (ran != "main")
+            return Fail("the engine call did not run on the thread that reads the events of the game");
+    }
 
     // Holds u through the remote control: the answer, and whether the window
     // received the press and the release.
@@ -1092,7 +1136,7 @@ int main(int argc, char** argv) {
     Display* display = XOpenDisplay(nullptr);
     if (!display)
         return Skip("no X server");
-    // The SDK's test runs without the hook, as a trainer of a game would.
+    // The SDK's test runs without the hook, as a DLL of a user would.
     if (options.sdkTest.empty() && !CallerSeenThroughHook())
         return Fail("the hook is not preloaded, or its dlsym() hides the caller from the C library");
 

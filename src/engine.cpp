@@ -374,18 +374,6 @@ Runtime* FindRuntime(std::string& error) {
 
 // Text --------------------------------------------------------------------
 
-std::string Hex(uintptr_t value) {
-    char text[24];
-    snprintf(text, sizeof(text), "0x%" PRIxPTR, value);
-    return text;
-}
-
-std::string Lower(std::string text) {
-    for (char& c : text)
-        c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-    return text;
-}
-
 std::string StripDll(std::string name) {
     if (name.size() > 4 && Lower(name.substr(name.size() - 4)) == ".dll")
         name.resize(name.size() - 4);
@@ -403,29 +391,6 @@ std::string NextWord(const std::string& text, size_t& at) {
     while (at < text.size() && text[at] == ' ')
         ++at;
     return word;
-}
-
-std::string Payload(const std::string& text, std::vector<uint8_t>& payload) {
-    payload.assign(text.begin(), text.end());
-    return "ok " + std::to_string(payload.size());
-}
-
-void AppendUtf8(std::string& out, uint32_t point) {
-    if (point < 0x80) {
-        out += static_cast<char>(point);
-    } else if (point < 0x800) {
-        out += static_cast<char>(0xc0 | point >> 6);
-        out += static_cast<char>(0x80 | (point & 0x3f));
-    } else if (point < 0x10000) {
-        out += static_cast<char>(0xe0 | point >> 12);
-        out += static_cast<char>(0x80 | (point >> 6 & 0x3f));
-        out += static_cast<char>(0x80 | (point & 0x3f));
-    } else {
-        out += static_cast<char>(0xf0 | point >> 18);
-        out += static_cast<char>(0x80 | (point >> 12 & 0x3f));
-        out += static_cast<char>(0x80 | (point >> 6 & 0x3f));
-        out += static_cast<char>(0x80 | (point & 0x3f));
-    }
 }
 
 template <typename T>
@@ -1145,17 +1110,27 @@ uintptr_t ParseObject(const std::string& text) {
 }
 
 // Every field of the object and the static ones, its class's first: lines
-// <offset|static> <type> <name> <value>, separated by tabs.
+// <offset|static> <type> <name> <value>, separated by tabs. Each field is read
+// where its own class put it, even when a subclass declares one of the same name.
 std::string AllFields(const Runtime& runtime, Handle klass, uintptr_t object, std::vector<uint8_t>& payload) {
     std::string text;
+    // The instance fields need an object of the class.
+    Handle actual = object ? ObjectClass(runtime, object) : nullptr;
+    bool instance = actual && runtime.IsSubclassOf(actual, klass);
     for (Handle level : Lineage(runtime, klass)) {
         for (const Field& field : OwnFields(runtime, level)) {
+            if (field.flags & kFieldLiteral)
+                continue;
             Location location;
-            std::string error;
-            if (field.flags & kFieldLiteral || !Locate(runtime, klass, runtime.fieldName(field.field), object, location, error))
-                continue;
-            if (!location.isStatic && !object)
-                continue;
+            location.field = field;
+            location.klass = field.owner;
+            location.type = field.type;
+            location.isStatic = (field.flags & kFieldStatic) != 0;
+            if (!location.isStatic) {
+                if (!instance)
+                    continue;
+                location.address = object + field.offset;
+            }
             std::string value = location.isStatic ? FormatStatic(runtime, location) : FormatAt(runtime, location.type, location.address);
             std::replace(value.begin(), value.end(), '\t', ' ');
             std::replace(value.begin(), value.end(), '\n', ' ');
@@ -1592,11 +1567,11 @@ bool HandleEngine(const std::string& command, const std::string& rest, std::vect
     std::string arguments = rest.substr(std::min(at, rest.size()));
     const Config& config = GetConfig();
     if (!config.remoteMemory)
-        answer = "error memory access is off: set config.remoteMemory in example/config.cpp and rebuild the library";
+        answer = kMemoryOff;
     else if (sub == "call" && !config.aiAdvancedFeatures)
-        answer = "error the advanced features are off: set config.aiAdvancedFeatures in example/config.cpp and rebuild the library";
+        answer = kAdvancedOff;
     else if (!MemoryAllowed())
-        answer = "error the player paused the memory tools in the AI Advanced Features window of the overlay";
+        answer = kMemoryPaused;
     if (!answer.empty())
         return true;
     static const char* const kCommands[] = {"info", "assemblies", "classes", "class", "search", "get", "set", "instances", "call", "dump"};

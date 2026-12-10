@@ -108,12 +108,6 @@ struct Heap {
 
 // Text --------------------------------------------------------------------
 
-std::string Hex(uintptr_t value) {
-    char text[32];
-    snprintf(text, sizeof(text), "0x%" PRIxPTR, value);
-    return text;
-}
-
 // The next word of a command: up to a space, or between double quotes, in
 // which \" and \\ stand for a quote and a backslash.
 std::string NextWord(const std::string& text, size_t& at) {
@@ -140,29 +134,6 @@ std::string Rest(const std::string& text, size_t at) {
     std::string rest = text.substr(std::min(at, text.size()));
     rest.erase(0, rest.find_first_not_of(' '));
     return rest;
-}
-
-std::string Payload(const std::string& text, std::vector<uint8_t>& payload) {
-    payload.assign(text.begin(), text.end());
-    return "ok " + std::to_string(payload.size());
-}
-
-void AppendUtf8(std::string& out, uint32_t point) {
-    if (point < 0x80) {
-        out += static_cast<char>(point);
-    } else if (point < 0x800) {
-        out += static_cast<char>(0xc0 | (point >> 6));
-        out += static_cast<char>(0x80 | (point & 0x3f));
-    } else if (point < 0x10000) {
-        out += static_cast<char>(0xe0 | (point >> 12));
-        out += static_cast<char>(0x80 | ((point >> 6) & 0x3f));
-        out += static_cast<char>(0x80 | (point & 0x3f));
-    } else {
-        out += static_cast<char>(0xf0 | (point >> 18));
-        out += static_cast<char>(0x80 | ((point >> 12) & 0x3f));
-        out += static_cast<char>(0x80 | ((point >> 6) & 0x3f));
-        out += static_cast<char>(0x80 | (point & 0x3f));
-    }
 }
 
 std::string FromUtf16(const uint16_t* units, size_t count) {
@@ -840,8 +811,8 @@ std::string FormatObject(Unreal& ue, uintptr_t object) {
 // The properties of a struct and of its parents, the parents' first.
 std::vector<Property> AllProperties(Unreal& ue, uintptr_t type) {
     std::vector<Property> fields;
-    for (int level = 0; type && level < 16; ++level, type = SuperOf(ue, type)) {
-        std::vector<Property> own = OwnProperties(ue, type);
+    for (uintptr_t level : Lineage(ue, type, 16)) {
+        std::vector<Property> own = OwnProperties(ue, level);
         fields.insert(fields.begin(), own.begin(), own.end());
     }
     return fields;
@@ -1177,7 +1148,7 @@ const MemberIndex& Members(Unreal& ue) {
         const TypeEntry& type = types[i];
         if (strcmp(type.kind, "enum") == 0)
             continue;
-        for (const Property& property : OwnProperties(ue, type.object))
+        for (const Property& property : PropertyNames(ue, type.object))
             g_members.members.push_back({i, property.address, false, property.name});
         if (strcmp(type.kind, "class") == 0)
             for (uintptr_t function : Functions(ue, type.object))
@@ -1242,9 +1213,7 @@ std::string DescribeType(Unreal& ue, const std::string& rest, std::vector<uint8_
             text += "  " + std::to_string(value.value) + " " + QuoteName(value.name) + "\n";
         return Payload(text, payload);
     }
-    std::vector<uintptr_t> lineage;
-    for (uintptr_t level = type.object; level && lineage.size() < 64; level = SuperOf(ue, level))
-        lineage.push_back(level);
+    std::vector<uintptr_t> lineage = Lineage(ue, type.object);
     for (size_t i = 1; i < lineage.size(); ++i)
         text += " : " + ObjectName(ue, lineage[i]);
     text += " (" + type.package + ")\nproperties:\n";
@@ -1317,7 +1286,7 @@ std::string AllValues(Unreal& ue, const TypeEntry& type, const std::string& obje
     if (!CheckObject(ue, type, objectText, object, error))
         return error;
     std::string text;
-    for (uintptr_t level = type.object; level; level = SuperOf(ue, level)) {
+    for (uintptr_t level : Lineage(ue, type.object)) {
         for (const Property& property : OwnProperties(ue, level)) {
             std::string suffix;
             char offset[16];
@@ -1625,12 +1594,6 @@ bool GlobalOf(const Unreal& ue, uintptr_t address, Global& global) {
     return false;
 }
 
-std::string Lower(std::string text) {
-    for (char& c : text)
-        c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-    return text;
-}
-
 std::string QuoteName(const std::string& name) {
     if (!name.empty() && name.find(' ') == std::string::npos && name[0] != '"')
         return name;
@@ -1644,20 +1607,35 @@ std::string QuoteName(const std::string& name) {
 }
 
 // The text of the FName at `address`: ComparisonIndex, then Number.
-std::string NameAt(Unreal& ue, uintptr_t address) {
-    uint32_t parts[2] = {};
-    if (!ReadMemory(address, parts, sizeof(parts)))
-        return "";
+// An FName already read: its entry, then its number.
+std::string NameOf(Unreal& ue, const uint32_t (&parts)[2]) {
     std::string name = NameEntry(ue, parts[0]);
     if (parts[1] && !name.empty())
         name += "_" + std::to_string(parts[1] - 1);
     return name;
 }
 
+std::string NameAt(Unreal& ue, uintptr_t address) {
+    uint32_t parts[2] = {};
+    if (!ReadMemory(address, parts, sizeof(parts)))
+        return "";
+    return NameOf(ue, parts);
+}
+
 std::string ObjectName(Unreal& ue, uintptr_t object) { return NameAt(ue, object + ue.nameOffset); }
 uintptr_t ClassOf(const Unreal& ue, uintptr_t object) { return Ptr(object + ue.classOffset); }
 uintptr_t OuterOf(const Unreal& ue, uintptr_t object) { return Ptr(object + ue.outerOffset); }
 uintptr_t SuperOf(const Unreal& ue, uintptr_t type) { return Ptr(type + ue.superOffset); }
+
+std::vector<uintptr_t> Lineage(const Unreal& ue, uintptr_t type, size_t limit) {
+    std::vector<uintptr_t> lineage;
+    for (uintptr_t level = type; level && lineage.size() < limit; level = SuperOf(ue, level)) {
+        if (std::find(lineage.begin(), lineage.end(), level) != lineage.end())
+            break;
+        lineage.push_back(level);
+    }
+    return lineage;
+}
 
 int32_t ObjectCount(const Unreal& ue) {
     int32_t count = ue.numElements ? Int(ue.numElements, 0) : 0;
@@ -1782,6 +1760,28 @@ Property Describe(Unreal& ue, uintptr_t address, uintptr_t owner) {
     Property property;
     property.address = address;
     property.owner = owner;
+    // Every member read at once: a read is a system call. Member by member
+    // when the whole header cannot be read, as before.
+    bool fields = ue.childPropertiesOffset != 0;
+    size_t nameAt = fields ? ue.fieldNameOffset : ue.nameOffset;
+    size_t classAt = fields ? ue.fieldClassOffset : ue.classOffset;
+    size_t end = std::max({nameAt + 8, classAt + P, ue.offsetOffset + 4, ue.elementSizeOffset + 4, ue.propertyFlagsOffset ? ue.propertyFlagsOffset + 8 : 0});
+    uint8_t header[0x100];
+    if (address && ue.elementSizeOffset >= 4 && end <= sizeof(header) && ReadMemory(address, header, end)) {
+        auto member = [&](size_t at, auto& value) { memcpy(&value, header + at, sizeof(value)); };
+        uint32_t name[2] = {};
+        uintptr_t kind = 0;
+        member(nameAt, name);
+        member(classAt, kind);
+        property.name = NameOf(ue, name);
+        property.kind = fields ? NameAt(ue, kind) : ObjectName(ue, kind);
+        member(ue.offsetOffset, property.offset);
+        member(ue.elementSizeOffset, property.size);
+        member(ue.elementSizeOffset - 4, property.arrayDim);
+        if (ue.propertyFlagsOffset)
+            member(ue.propertyFlagsOffset, property.flags);
+        return property;
+    }
     if (ue.childPropertiesOffset) {
         property.name = NameAt(ue, address + ue.fieldNameOffset);
         property.kind = NameAt(ue, Ptr(address + ue.fieldClassOffset));
@@ -1800,21 +1800,41 @@ Property Describe(Unreal& ue, uintptr_t address, uintptr_t owner) {
     return property;
 }
 
-std::vector<Property> OwnProperties(Unreal& ue, uintptr_t type) {
+// The properties of `type` without its parents', each made by `describe`
+// from its address: before 4.25, the other fields of Children are left out.
+template <typename Describer>
+std::vector<Property> WalkProperties(Unreal& ue, uintptr_t type, Describer describe) {
     std::vector<Property> properties;
     if (ue.childPropertiesOffset) {
         uintptr_t field = Ptr(type + ue.childPropertiesOffset);
         for (int i = 0; field && i < 4096; ++i, field = Ptr(field + ue.fieldNextOffset))
-            properties.push_back(Describe(ue, field, type));
+            properties.push_back(describe(field));
     } else {
         uintptr_t field = Ptr(type + ue.childrenOffset);
         for (int i = 0; field && i < 4096; ++i, field = Ptr(field + ue.fieldNext)) {
-            Property property = Describe(ue, field, type);
+            Property property = describe(field);
             if (IsPropertyKind(property.kind))
                 properties.push_back(property);
         }
     }
     return properties;
+}
+
+std::vector<Property> OwnProperties(Unreal& ue, uintptr_t type) {
+    return WalkProperties(ue, type, [&](uintptr_t field) { return Describe(ue, field, type); });
+}
+
+// Their addresses and names only, for the index of engine search. Before
+// 4.25, Describe() reads the kind with them in fewer reads than one by one.
+std::vector<Property> PropertyNames(Unreal& ue, uintptr_t type) {
+    return WalkProperties(ue, type, [&](uintptr_t field) {
+        if (!ue.childPropertiesOffset)
+            return Describe(ue, field, type);
+        Property property;
+        property.address = field;
+        property.name = NameAt(ue, field + ue.fieldNameOffset);
+        return property;
+    });
 }
 
 std::vector<Property> Parameters(Unreal& ue, uintptr_t function) {
@@ -1951,8 +1971,9 @@ bool FindType(Unreal& ue, const std::string& text, TypeEntry& found, std::string
 
 // The property of `type` or of its parents.
 bool FindProperty(Unreal& ue, uintptr_t type, const std::string& name, Property& found) {
+    std::vector<uintptr_t> lineage = Lineage(ue, type);
     for (bool exact : {true, false})
-        for (uintptr_t level = type; level; level = SuperOf(ue, level))
+        for (uintptr_t level : lineage)
             for (const Property& property : OwnProperties(ue, level))
                 if (exact ? property.name == name : Lower(property.name) == Lower(name)) {
                     found = property;
@@ -1962,8 +1983,9 @@ bool FindProperty(Unreal& ue, uintptr_t type, const std::string& name, Property&
 }
 
 uintptr_t FindFunction(Unreal& ue, uintptr_t type, const std::string& name) {
+    std::vector<uintptr_t> lineage = Lineage(ue, type);
     for (bool exact : {true, false})
-        for (uintptr_t level = type; level; level = SuperOf(ue, level))
+        for (uintptr_t level : lineage)
             for (uintptr_t function : Functions(ue, level)) {
                 std::string own = ObjectName(ue, function);
                 if (exact ? own == name : Lower(own) == Lower(name))

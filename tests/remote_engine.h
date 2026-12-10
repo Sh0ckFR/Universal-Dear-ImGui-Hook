@@ -172,6 +172,13 @@ std::string CheckRemoteEngine(Client& client, const FakeEngine& fake, bool advan
         client.Request("engine get Game.Boss phase" + object).rfind("error " + EngineHex(alice) + " is not an object of Game.Boss", 0) != 0 ||
         client.Request("engine get Game.Player health " + EngineHex(reinterpret_cast<uintptr_t>(&fake))).rfind("error ", 0) != 0)
         return "engine get reads an object of another class, or memory that is not an object";
+    // Every field, each read where its own class put it: Game.Boss hides the
+    // speed of Game.Player with its own, after phase.
+    std::string all = payload("engine get Game.Boss * " + EngineHex(boss));
+    if (!has(all, EngineHex(position + 16) + "\tSystem.Int32\tspeed\t3\n") || !has(all, EngineHex(health + 4) + "\tSystem.Single\tspeed\t4.5\n") ||
+        !has(all, EngineHex(health) + "\tSystem.Int32\thealth\t500\n") || !has(all, "static\tSystem.Int32\ts_Count\t42\n") ||
+        has(all, "MaxHealth"))
+        return "engine get * does not read each field of a class and of its parents, or reads a hidden field through the other";
 
     int32_t value = 0;
     if (payload("engine set Game.Player health" + object + " 55") != "System.Int32 55" ||
@@ -559,5 +566,21 @@ std::string CheckRemoteUnreal(Client& client, const FakeUnreal& fake, bool advan
         if (!written)
             return "the SDK could not be copied to " + sdkCopy;
     }
+
+    // Parents that loop, as in corrupt or freed memory: each command that
+    // walks them stops at the first type it meets again, and answers.
+    FakeUnrealLoopParents(true);
+    std::string dave = " " + EngineHex(fake.dave);
+    std::string values = payload("engine get BP_Hero_C *" + dave);
+    std::string looped = payload("engine class BP_Hero_C");
+    std::string missing = client.Request("engine get BP_Hero_C Nothing" + dave);
+    std::string function = advanced ? client.Request("engine call BP_Hero_C Fly" + dave) : "";
+    std::string structs = payload("engine dump /Script/CoreUObject");
+    FakeUnrealLoopParents(false);
+    if (values.rfind("0x15c\tfloat\tMana\t50\n0x100\tint32\tHealth\t", 0) != 0 || has(values, "BaseEyeHeight") ||
+        looped.rfind("class BP_Hero_C : GamePlayer (/Game/Blueprints/BP_Hero)\nproperties:\n", 0) != 0 ||
+        missing != "error BP_Hero_C has no property Nothing: see engine class BP_Hero_C" ||
+        (advanced && function != "error BP_Hero_C has no function Fly: see engine class BP_Hero_C") || !has(structs, " structs, "))
+        return "the engine commands do not stop on parents that loop";
     return "";
 }

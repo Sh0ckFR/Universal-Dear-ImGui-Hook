@@ -12,7 +12,7 @@ endfunction()
 
 # The C++ SDK that `engine dump` writes of the fake Unreal game, in the
 # directory sdk<generation>: `dump_test` copies it there, then tests/sdk is
-# built against it by the compiler of this build, as a trainer would be, and
+# built against it by the compiler of this build, as a DLL of a user is, and
 # uih_host --sdk-test runs it against the same fake game.
 get_property(UIH_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 if(UIH_MULTI_CONFIG)
@@ -157,6 +157,7 @@ if(WIN32)
     uih_add_host_test(d3d10_then_d3d11 --api d3d10 --switch-api d3d11)
     uih_add_host_test(d3d11_then_vulkan --api d3d11 --switch-api vulkan)
     uih_add_host_test(d3d12_then_opengl --api d3d12 --switch-api opengl)
+    uih_add_host_test(d3d11_d3d12_present_race --api d3d11 --present-race d3d12)
     uih_add_host_test(opengl_bound_framebuffer --api opengl --bound-framebuffer --capture)
     foreach(api d3d9 d3d11 d3d12 vulkan opengl)
         uih_add_host_test(${api}_slow_frame --api ${api} --slow-frame 2500)
@@ -176,6 +177,7 @@ if(WIN32)
     uih_add_host_test(d3d11_float --api d3d11 --format float --capture)
     uih_add_host_test(d3d12_float --api d3d12 --format float --capture)
     uih_add_host_test(d3d12_hdr10 --api d3d12 --format hdr10 --capture --inject-at 0)
+    uih_add_host_test(d3d12_hdr10_off --api d3d12 --format hdr10 --hdr-off --capture --inject-at 0)
     uih_add_host_test(d3d11_c_api --api d3d11 --c-api --capture)
     # The measure only runs: the CI renders without a GPU.
     uih_add_host_test(d3d11_bench --api d3d11 --bench 200)
@@ -269,11 +271,14 @@ else()
         # The hook with the remote control on, driven as remote/uih_mcp.py does.
         add_library(uih_remote_preload SHARED remote_preload.cpp c_api.c)
         target_link_libraries(uih_remote_preload PRIVATE uih)
+        # src/internal.h, for the engine call of UIH_TEST_GAME_THREAD.
+        target_include_directories(uih_remote_preload PRIVATE ${PROJECT_SOURCE_DIR}/src)
         target_link_options(uih_remote_preload PRIVATE LINKER:--no-undefined)
         string(REPLACE $<TARGET_FILE:uih_example> $<TARGET_FILE:uih_remote_preload> UIH_REMOTE_PRELOAD "${UIH_PRELOAD}")
         function(uih_add_remote_test name)
             uih_add_host_test(${name} ${ARGN} --remote)
-            set_tests_properties(${name} PROPERTIES ENVIRONMENT "LD_PRELOAD=${UIH_REMOTE_PRELOAD};${UIH_SANITIZER_OPTIONS}")
+            # The tools of UIH_TEST_GAME_THREAD: an engine call from another thread of the game.
+            set_tests_properties(${name} PROPERTIES ENVIRONMENT "LD_PRELOAD=${UIH_REMOTE_PRELOAD};UIH_TEST_GAME_THREAD=1;${UIH_SANITIZER_OPTIONS}")
         endfunction()
         uih_add_remote_test(preload_glx_remote --api opengl)
         uih_add_remote_test(preload_egl_remote --api opengl --egl)

@@ -615,6 +615,13 @@ struct D3D12Host : Host {
 
     bool Fullscreen(bool on) override { return DxgiFullscreen(swapChain, on) && Resize(0, 0); }
 
+    bool TurnHdrOff() override {
+        if (!hdr10)
+            return false;
+        hdr10 = false;
+        return SUCCEEDED(swapChain->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709));
+    }
+
     // The mingw-w64 headers of Ubuntu do not declare ID3D12Device5.
     bool RemoveDevice() override {
 #ifdef __ID3D12Device5_INTERFACE_DEFINED__
@@ -2252,6 +2259,87 @@ int RunRenderThreadMode(HWND window, const Options& options) {
     return result;
 }
 
+// Two threads present at once, each on a window of its own with its own
+// API, and the focus goes from one window to the other. Each time the
+// overlay moves, the thread of one API releases the backend of the other
+// while the other thread still presents: what the hooks read of the overlay
+// must not change under them. No access violation may occur, in the overlay
+// or out of it, where it would crash the game, and the overlay must still
+// run at the end.
+int RunPresentRaceMode(HWND window, const Options& options) {
+    RECT rect{0, 0, kWidth, kHeight};
+    AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
+    HWND second = CreateWindowExW(0, L"uih_host", L"uih host 2", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 150, 150, rect.right - rect.left,
+                                  rect.bottom - rect.top, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    std::atomic<int> ready{0};
+    std::atomic<bool> done{false};
+    auto render = [&](HWND target, std::string api) {
+        std::unique_ptr<Host> host = CreateHost(api);
+        if (!target || !host->Init(target, options)) {
+            ready = -2;
+            return;
+        }
+        ++ready;
+        while (!done)
+            host->Frame();
+    };
+    std::thread first(render, window, options.api);
+    std::thread other(render, second, options.presentRace);
+    auto pumpUntil = [](auto condition) {
+        for (ULONGLONG start = GetTickCount64(); !condition() && GetTickCount64() - start < kDetectionTimeoutMs;)
+            PumpMessages();
+        return condition();
+    };
+
+    PVOID handler = AddVectoredExceptionHandler(1, CountAccessViolations);
+    int result = 0;
+    if (!pumpUntil([&] { return ready != 1 && ready != 0; }) || ready != 2)
+        result = Skip("the host could not render with both APIs");
+    if (result == 0) {
+        StartHook(options);
+        if (!pumpUntil([] { return uih::ActiveBackend() != uih::Backend::None; }))
+            result = Fail("backend was not detected");
+        uih::SetMenuOpen(true);
+    }
+    // The focus changes 20 times, 300 ms apart: the backends taken over are counted.
+    int changes = 0;
+    uih::Backend seen = uih::ActiveBackend();
+    for (int move = 0; move < 20 && result == 0; ++move) {
+        HWND target = move % 2 ? window : second;
+        BringToFront(target);
+        if (GetForegroundWindow() != target) {
+            result = Skip("the windows of the host do not get the focus");
+            break;
+        }
+        for (ULONGLONG start = GetTickCount64(); GetTickCount64() - start < 300;) {
+            PumpMessages();
+            uih::Backend active = uih::ActiveBackend();
+            if (active != uih::Backend::None && active != seen) {
+                seen = active;
+                ++changes;
+            }
+        }
+    }
+    if (result == 0) {
+        printf("the overlay went from one API to the other %d times, %d access violations\n", changes, g_accessViolations.load());
+        if (changes == 0)
+            result = Fail("the overlay never moved to the other API");
+        else if (!pumpUntil([] { return uih::ActiveBackend() != uih::Backend::None && ImGui::GetCurrentContext(); }))
+            result = Fail("the overlay no longer runs");
+    }
+    uih::Stop();
+    done = true;
+    first.join();
+    other.join();
+    RemoveVectoredExceptionHandler(handler);
+    DestroyWindow(second);
+    if (result == 0 && g_accessViolations > 0)
+        result = Fail("an access violation was raised while both APIs presented");
+    if (result == 0)
+        printf("PASS: %s and %s presenting on two threads\n", options.api.c_str(), options.presentRace.c_str());
+    return result;
+}
+
 // Input the application reads while the menu is open ----------------------
 
 struct RawInputSeen {
@@ -2727,6 +2815,7 @@ int main(int argc, char** argv) {
         else if (arg == "--bench" && i + 1 < argc) options.benchFrames = atoi(argv[++i]);
         else if (arg == "--recreate-context") options.recreateContext = true;
         else if (arg == "--switch-api" && i + 1 < argc) options.switchApi = argv[++i];
+        else if (arg == "--present-race" && i + 1 < argc) options.presentRace = argv[++i];
         else if (arg == "--slow-frame" && i + 1 < argc) options.slowFrameMs = atoi(argv[++i]);
         else if (arg == "--gpu-latency" && i + 1 < argc) options.gpuLatencyMs = atoi(argv[++i]);
         else if (arg == "--bound-framebuffer") options.boundFramebuffer = true;
@@ -2735,6 +2824,7 @@ int main(int argc, char** argv) {
         else if (arg == "--device-proc-addr") options.deviceProcAddr = true;
         else if (arg == "--decoy-queue") options.decoyQueue = true;
         else if (arg == "--format" && i + 1 < argc) options.format = argv[++i];
+        else if (arg == "--hdr-off") options.hdrOff = true;
         else if (arg == "--settle" && i + 1 < argc) options.settleMs = atoi(argv[++i]);
         else if (arg == "--input" && i + 1 < argc) options.input = argv[++i];
         else if (arg == "--gamepad" && i + 1 < argc) options.gamepad = argv[++i];
@@ -2749,7 +2839,7 @@ int main(int argc, char** argv) {
         return RunProxyMode(options);
     uih::Backend expected = ExpectedBackend(options.api);
     if (expected == uih::Backend::None) {
-        printf("usage: uih_host --api d3d9|d3d9ex|d3d10|d3d11|d3d12|vulkan|opengl [--inject-at N] [--scale S] [--resize] [--reload] [--remove] [--own-hooks before|after] [--fault access|exception|draw] [--second-window [--shared-device]] [--composition] [--capture-frame] [--remote [--remote-memory] [--remote-advanced] [--engine fake-runtime] [--mono runtime Game.dll [--mono-root dir]] [--unreal 4|5 [--dump-sdk path]]] [--unreal 4|5 --sdk-test library] [--textures N] [--remove-device] [--transfer-only] [--ignore-suboptimal] [--render-thread] [--resubclass] [--c-api] [--bench frames] [--recreate-context] [--switch-api api] [--slow-frame ms] [--gpu-latency ms] [--bound-framebuffer] [--warp] [--capture] [--device-proc-addr] [--decoy-queue] [--format srgb|float|hdr10] [--settle ms] [--input raw|directinput] [--gamepad fake-xinput.dll] [--dll path [--menu-key vk] [--unload-key vk]] [--preview path]\n       uih_host --proxy path\n");
+        printf("usage: uih_host --api d3d9|d3d9ex|d3d10|d3d11|d3d12|vulkan|opengl [--inject-at N] [--scale S] [--resize] [--reload] [--remove] [--own-hooks before|after] [--fault access|exception|draw] [--second-window [--shared-device]] [--composition] [--capture-frame] [--remote [--remote-memory] [--remote-advanced] [--engine fake-runtime] [--mono runtime Game.dll [--mono-root dir]] [--unreal 4|5 [--dump-sdk path]]] [--unreal 4|5 --sdk-test library] [--textures N] [--remove-device] [--transfer-only] [--ignore-suboptimal] [--render-thread] [--resubclass] [--c-api] [--bench frames] [--recreate-context] [--switch-api api] [--present-race api] [--slow-frame ms] [--gpu-latency ms] [--bound-framebuffer] [--warp] [--capture] [--device-proc-addr] [--decoy-queue] [--format srgb|float|hdr10] [--settle ms] [--input raw|directinput] [--gamepad fake-xinput.dll] [--dll path [--menu-key vk] [--unload-key vk]] [--preview path]\n       uih_host --proxy path\n");
         return 2;
     }
 
@@ -2815,6 +2905,11 @@ int main(int argc, char** argv) {
     if (options.fullscreen && !getenv("UIH_TEST_FULLSCREEN"))
         return Skip("changes the display mode: set UIH_TEST_FULLSCREEN=1 to run it");
 
+    if (!options.presentRace.empty()) {
+        int result = RunPresentRaceMode(window, options);
+        DestroyWindow(window);
+        return result;
+    }
     if (options.renderThread) {
         int result = RunRenderThreadMode(window, options);
         DestroyWindow(window);
@@ -3038,6 +3133,37 @@ int main(int argc, char** argv) {
                 printf("new device: %d vertices\n", vertices);
                 if (vertices == 0 || g_texture->Status != ImTextureStatus_OK) {
                     result = Fail("the overlay did not come back on the new device");
+                    break;
+                }
+            }
+            if (options.hdrOff) {
+                // The overlay draws with the PQ curve on the HDR10 swap chain.
+                if (options.capture && !ProbeMatches(CaptureWindow(window))) {
+                    result = Fail("overlay colors are altered on the HDR10 swap chain");
+                    break;
+                }
+                // The player turns HDR off while the hook is stopped, as
+                // between the unload key and the menu key of a DLL that stays
+                // loaded: the hook does not see the new color space, and must
+                // not keep the one it saw before.
+                uih::Stop();
+                if (!host->TurnHdrOff()) {
+                    result = Fail("the host could not set its swap chain to the SDR color space");
+                    break;
+                }
+                StartHook(options);
+                for (ULONGLONG start = GetTickCount64(); WaitingForBackend(start);) {
+                    PumpMessages();
+                    host->Frame();
+                }
+                uih::SetMenuOpen(true);
+                for (int i = 0; i < 60; ++i) {
+                    PumpMessages();
+                    host->Frame();
+                }
+                printf("HDR turned off while the hook was stopped: %s backend active again\n", uih::BackendName(uih::ActiveBackend()));
+                if (uih::ActiveBackend() != expected) {
+                    result = Fail("backend was not detected after the restart");
                     break;
                 }
             }

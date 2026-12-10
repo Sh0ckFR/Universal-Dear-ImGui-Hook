@@ -50,24 +50,6 @@ std::mutex g_patchMutex;
 std::vector<CodePatch> g_patches;
 int g_nextPatch = 1;
 
-std::string Hex(uintptr_t value) {
-    char text[32];
-    snprintf(text, sizeof(text), "0x%" PRIxPTR, value);
-    return text;
-}
-
-std::string HexBytes(const uint8_t* bytes, size_t size, const char* separator) {
-    std::string text;
-    char byte[4];
-    for (size_t i = 0; i < size; ++i) {
-        snprintf(byte, sizeof(byte), "%02x", bytes[i]);
-        if (i)
-            text += separator;
-        text += byte;
-    }
-    return text;
-}
-
 bool Overlaps(uintptr_t a, size_t aSize, uintptr_t b, size_t bSize) { return a < b + bSize && b < a + aSize; }
 
 // With g_patchMutex held.
@@ -297,8 +279,7 @@ std::string Disassemble(const std::string& rest, std::vector<uint8_t>& payload) 
         at += in.decoded.length;
         after += current >= address;
     }
-    payload.assign(text.begin(), text.end());
-    return "ok " + std::to_string(payload.size()) + " " + Hex(address);
+    return Payload(text, payload) + " " + Hex(address);
 }
 
 // The bytes of the instruction a signature cannot keep: relative offsets,
@@ -410,8 +391,7 @@ std::string Signature(const std::string& rest, std::vector<uint8_t>& payload) {
         return "error no unique signature within " + std::to_string(kMaxSignature) + " bytes: the code is repeated in " + module->name +
                "; try an instruction nearby";
     std::string text = module->name + " " + PatternText(pattern) + "\n";
-    payload.assign(text.begin(), text.end());
-    return "ok " + std::to_string(payload.size());
+    return Payload(text, payload);
 }
 
 #endif // UIH_DISASSEMBLER
@@ -516,8 +496,7 @@ std::string List(std::vector<uint8_t>& payload) {
     for (const CodePatch& patch : CodePatches())
         text += std::to_string(patch.id) + " " + Hex(patch.address) + " " + LocateAddress(patch.address, modules) + " " +
                 HexBytes(patch.original.data(), patch.original.size(), "") + " " + HexBytes(patch.patched.data(), patch.patched.size(), "") + "\n";
-    payload.assign(text.begin(), text.end());
-    return "ok " + std::to_string(payload.size());
+    return Payload(text, payload);
 }
 
 } // namespace
@@ -847,11 +826,11 @@ bool HandleCode(const std::string& command, const std::string& rest, std::vector
         return false;
     const Config& config = GetConfig();
     if (!config.remoteMemory)
-        answer = "error memory access is off: set config.remoteMemory in example/config.cpp and rebuild the library";
+        answer = kMemoryOff;
     else if (!config.aiAdvancedFeatures)
-        answer = "error the advanced features are off: set config.aiAdvancedFeatures in example/config.cpp and rebuild the library";
+        answer = kAdvancedOff;
     else if (!MemoryAllowed())
-        answer = "error the player paused the memory tools in the AI Advanced Features window of the overlay";
+        answer = kMemoryPaused;
     else if (command == "patch")
         answer = Patch(rest);
     else if (command == "unpatch")

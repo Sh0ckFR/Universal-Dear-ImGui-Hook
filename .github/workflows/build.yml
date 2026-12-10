@@ -13,6 +13,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Read-only token for every job; the release job asks for more.
+permissions:
+  contents: read
+
 jobs:
   msvc:
     name: MSVC ${{ matrix.arch }}
@@ -26,8 +30,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: Configure
         run: cmake -S . -B build -A ${{ matrix.arch }} -DUIH_BUILD_TESTS=ON
+      # MSBuild builds the projects in parallel (--parallel) and the files of
+      # each project in parallel (UseMultiToolTask): the compiler flags are the same.
       - name: Build
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release --parallel -- /p:UseMultiToolTask=true
       - name: Smoke test (WARP)
         run: build\tests\Release\uih_host.exe --api d3d11 --warp
       - name: Proxy test
@@ -35,18 +41,48 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: Universal-ImGui-Hook-msvc-${{ matrix.arch }}
+          if-no-files-found: error
           path: build/Release/Universal-ImGui-Hook.dll
-      # The same library with the chat with Claude and every tool on, released as -ai.
-      - name: Build the AI library
+      # The game launcher of games-windows, which tests this DLL: not released.
+      - uses: actions/upload-artifact@v7
+        if: matrix.arch == 'x64'
+        with:
+          name: uih-game-msvc-x64
+          path: build/tests/Release/uih_game.exe
+      # The same library with some settings on, released as -remote, -memory,
+      # -advanced and -ai (see example/config.cpp). The variant only changes
+      # the definitions of uih_example: in the same build folder, only
+      # example/config.cpp builds again. The library above is already uploaded.
+      - name: Build the variants
+        shell: bash
         run: |
-          cmake -S . -B build-ai -A ${{ matrix.arch }} -DUIH_EXAMPLE_AI=ON
-          cmake --build build-ai --config Release --target uih_example
-      - name: Proxy test of the AI library
-        run: build\tests\Release\uih_host.exe --proxy build-ai\Release\Universal-ImGui-Hook.dll
+          for variant in remote memory advanced ai; do
+            cmake -S . -B build -A ${{ matrix.arch }} -DUIH_EXAMPLE_VARIANT=$variant
+            cmake --build build --config Release --target uih_example
+            build/tests/Release/uih_host.exe --proxy build/Release/Universal-ImGui-Hook.dll
+            mkdir -p variants/$variant
+            cp build/Release/Universal-ImGui-Hook.dll variants/$variant/
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Universal-ImGui-Hook-msvc-${{ matrix.arch }}-remote
+          if-no-files-found: error
+          path: variants/remote/Universal-ImGui-Hook.dll
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Universal-ImGui-Hook-msvc-${{ matrix.arch }}-memory
+          if-no-files-found: error
+          path: variants/memory/Universal-ImGui-Hook.dll
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Universal-ImGui-Hook-msvc-${{ matrix.arch }}-advanced
+          if-no-files-found: error
+          path: variants/advanced/Universal-ImGui-Hook.dll
       - uses: actions/upload-artifact@v7
         with:
           name: Universal-ImGui-Hook-msvc-${{ matrix.arch }}-ai
-          path: build-ai/Release/Universal-ImGui-Hook.dll
+          if-no-files-found: error
+          path: variants/ai/Universal-ImGui-Hook.dll
 
   # The CTest suite on a runner without GPU: WARP for Direct3D, Mesa's
   # llvmpipe and lavapipe for OpenGL and Vulkan.
@@ -83,7 +119,7 @@ jobs:
           "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO"
           "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO"
       - name: Build
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release --parallel -- /p:UseMultiToolTask=true
       - name: Install software drivers
         shell: pwsh
         run: |
@@ -195,11 +231,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-26.04
             arch: x86_64
             preset: mingw-x64
             packages: ninja-build g++-mingw-w64-x86-64
-          - os: ubuntu-latest
+          - os: ubuntu-26.04
             arch: i686
             preset: mingw-x86
             packages: ninja-build g++-mingw-w64-i686
@@ -226,7 +262,7 @@ jobs:
       - name: Check the proxy export
         run: ${{ matrix.arch }}-w64-mingw32-objdump -p build/${{ matrix.preset }}/Universal-ImGui-Hook.dll | grep -E ' DirectInput8Create$'
       - uses: actions/upload-artifact@v7
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-26.04'
         with:
           name: Universal-ImGui-Hook-mingw-${{ matrix.arch }}
           path: build/${{ matrix.preset }}/Universal-ImGui-Hook.dll
@@ -400,6 +436,8 @@ jobs:
           if readelf -d build/linux/Universal-ImGui-Hook.so | grep -E 'libstdc\+\+|libgcc_s'; then exit 1; fi
           required=$(objdump -T build/linux/Universal-ImGui-Hook.so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
           echo "$required"
+          # Nothing found means objdump failed, not an old enough glibc.
+          test -n "$required"
           test "$(printf '%s\n' "$required" GLIBC_2.28 | sort -V | tail -n 1)" = GLIBC_2.28
       - name: Test
         shell: bash
@@ -410,22 +448,46 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: Universal-ImGui-Hook-linux-${{ matrix.arch }}
+          if-no-files-found: error
           path: build/linux/Universal-ImGui-Hook.so
-      # The same library with the chat with Claude and every tool on, released as -ai.
-      - name: Build the AI library
-        run: |
-          cmake --preset linux -B build/linux-ai -DUIH_EXAMPLE_AI=ON
-          cmake --build build/linux-ai --target uih_example
-          if readelf -d build/linux-ai/Universal-ImGui-Hook.so | grep -E 'libstdc\+\+|libgcc_s'; then exit 1; fi
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Universal-ImGui-Hook-linux-${{ matrix.arch }}-ai
-          path: build/linux-ai/Universal-ImGui-Hook.so
       # The library with the remote control on, for games-linux: not released.
       - uses: actions/upload-artifact@v7
         with:
           name: uih-remote-preload-linux-${{ matrix.arch }}
           path: build/linux/tests/libuih_remote_preload.so
+      # The same library with some settings on, released as -remote, -memory,
+      # -advanced and -ai (see example/config.cpp). The variant only changes
+      # the definitions of uih_example: in the same build folder, only
+      # example/config.cpp builds again. The libraries above are already uploaded.
+      - name: Build the variants
+        run: |
+          for variant in remote memory advanced ai; do
+            cmake --preset linux -DUIH_EXAMPLE_VARIANT=$variant
+            cmake --build --preset linux --target uih_example
+            if readelf -d build/linux/Universal-ImGui-Hook.so | grep -E 'libstdc\+\+|libgcc_s'; then exit 1; fi
+            mkdir -p variants/$variant
+            cp build/linux/Universal-ImGui-Hook.so variants/$variant/
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Universal-ImGui-Hook-linux-${{ matrix.arch }}-remote
+          if-no-files-found: error
+          path: variants/remote/Universal-ImGui-Hook.so
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Universal-ImGui-Hook-linux-${{ matrix.arch }}-memory
+          if-no-files-found: error
+          path: variants/memory/Universal-ImGui-Hook.so
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Universal-ImGui-Hook-linux-${{ matrix.arch }}-advanced
+          if-no-files-found: error
+          path: variants/advanced/Universal-ImGui-Hook.so
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Universal-ImGui-Hook-linux-${{ matrix.arch }}-ai
+          if-no-files-found: error
+          path: variants/ai/Universal-ImGui-Hook.so
 
   # Released games with the released library preloaded.
   games-linux:
@@ -508,10 +570,11 @@ jobs:
             mcp*.png
           if-no-files-found: ignore
 
-  # The same games on Windows, with the DLL injected once they render, as an
-  # injector does, and without GPU as in windows-tests.
+  # The same games on Windows, with the released DLL injected once they
+  # render, as an injector does, and without GPU as in windows-tests.
   games-windows:
     name: ${{ matrix.game }} on Windows
+    needs: msvc
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
@@ -526,10 +589,12 @@ jobs:
       GODOT: Godot_v4.7.2-stable_win64
     steps:
       - uses: actions/checkout@v7
-      - name: Configure
-        run: cmake -S . -B build -A x64 -DUIH_BUILD_TESTS=ON
-      - name: Build
-        run: cmake --build build --config Release --target uih_example uih_game
+      - uses: actions/download-artifact@v8
+        with:
+          name: Universal-ImGui-Hook-msvc-x64
+      - uses: actions/download-artifact@v8
+        with:
+          name: uih-game-msvc-x64
       - name: Install the game and software drivers
         shell: pwsh
         run: |
@@ -557,21 +622,21 @@ jobs:
           New-ItemProperty -Path HKLM:\SOFTWARE\Khronos\Vulkan\Drivers -Name $icd -Value 0 -PropertyType DWord -Force | Out-Null
       - name: DDNet with OpenGL
         if: matrix.game == 'DDNet' && !cancelled()
-        run: build\tests\Release\uih_game.exe --dll build\Release\Universal-ImGui-Hook.dll --backend OpenGL --captures ddnet-opengl -- "$env:DDNET\DDNet.exe" "gfx_backend OpenGL" "gfx_fullscreen 0" "gfx_screen_width 1024" "gfx_screen_height 768"
+        run: .\uih_game.exe --dll Universal-ImGui-Hook.dll --backend OpenGL --captures ddnet-opengl -- "$env:DDNET\DDNet.exe" "gfx_backend OpenGL" "gfx_fullscreen 0" "gfx_screen_width 1024" "gfx_screen_height 768"
       - name: DDNet with Vulkan
         if: matrix.game == 'DDNet' && !cancelled()
-        run: build\tests\Release\uih_game.exe --dll build\Release\Universal-ImGui-Hook.dll --backend Vulkan --captures ddnet-vulkan -- "$env:DDNET\DDNet.exe" "gfx_backend Vulkan" "gfx_fullscreen 0" "gfx_screen_width 1024" "gfx_screen_height 768"
+        run: .\uih_game.exe --dll Universal-ImGui-Hook.dll --backend Vulkan --captures ddnet-vulkan -- "$env:DDNET\DDNet.exe" "gfx_backend Vulkan" "gfx_fullscreen 0" "gfx_screen_width 1024" "gfx_screen_height 768"
       - name: Godot with D3D12
         if: matrix.game == 'Godot' && !cancelled()
-        run: build\tests\Release\uih_game.exe --dll build\Release\Universal-ImGui-Hook.dll --backend D3D12 --captures godot-d3d12 -- "$env:GODOT\$env:GODOT.exe" --path "$pwd\tests\godot" --rendering-driver d3d12
+        run: .\uih_game.exe --dll Universal-ImGui-Hook.dll --backend D3D12 --captures godot-d3d12 -- "$env:GODOT\$env:GODOT.exe" --path "$pwd\tests\godot" --rendering-driver d3d12
       - name: Godot with Vulkan
         if: matrix.game == 'Godot' && !cancelled()
-        run: build\tests\Release\uih_game.exe --dll build\Release\Universal-ImGui-Hook.dll --backend Vulkan --captures godot-vulkan -- "$env:GODOT\$env:GODOT.exe" --path "$pwd\tests\godot" --rendering-driver vulkan
+        run: .\uih_game.exe --dll Universal-ImGui-Hook.dll --backend Vulkan --captures godot-vulkan -- "$env:GODOT\$env:GODOT.exe" --path "$pwd\tests\godot" --rendering-driver vulkan
       # Godot does not create its OpenGL window with llvmpipe: ANGLE draws its
       # OpenGL renderer with Direct3D 11.
       - name: Godot with D3D11
         if: matrix.game == 'Godot' && !cancelled()
-        run: build\tests\Release\uih_game.exe --dll build\Release\Universal-ImGui-Hook.dll --backend D3D11 --captures godot-d3d11 -- "$env:GODOT\$env:GODOT.exe" --path "$pwd\tests\godot" --rendering-driver opengl3_angle --rendering-method gl_compatibility
+        run: .\uih_game.exe --dll Universal-ImGui-Hook.dll --backend D3D11 --captures godot-d3d11 -- "$env:GODOT\$env:GODOT.exe" --path "$pwd\tests\godot" --rendering-driver opengl3_angle --rendering-method gl_compatibility
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -656,13 +721,13 @@ jobs:
       - name: Configure
         run: cmake -S tests/consumer -B build -A x64 -DUIH_GIT_REPOSITORY=${{ github.server_url }}/${{ github.repository }}.git -DUIH_GIT_TAG=${{ github.event.pull_request.head.sha || github.sha }}
       - name: Build
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release --parallel -- /p:UseMultiToolTask=true
 
   # Links, anchors, tables and code spans of the Markdown files, and the
   # sources of the two build systems.
   docs:
     name: Docs and sources
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -672,12 +737,14 @@ jobs:
       # fails to link on one side only: as when a merge drops a line.
       - name: Check CMake and the Visual Studio solution build the same sources
         run: python3 tests/check_sources.py
+      - name: Compile the Python scripts
+        run: python3 -m py_compile remote/*.py tests/*.py
 
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [msvc, windows-tests, solution, mingw, linux, linux-sanitizers, linux-portable, games-linux, games-windows, consumer, docs]
-    runs-on: ubuntu-latest
+    needs: [msvc, windows-tests, solution, mingw, linux, linux-sanitizers, linux-wayland, linux-portable, games-linux, games-windows, games-wine, consumer, docs]
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: write
@@ -695,6 +762,9 @@ jobs:
           for file in artifacts/Universal-ImGui-Hook-msvc-*/Universal-ImGui-Hook.dll artifacts/Universal-ImGui-Hook-linux-*/Universal-ImGui-Hook.so; do
             cp "$file" "release/$(basename "$(dirname "$file")").${file##*.}"
           done
+          # 5 libraries for each of msvc x64 and Win32, linux x86_64 and aarch64.
+          count=$(ls release | wc -l)
+          if [ "$count" -ne 20 ]; then echo "::error::$count libraries instead of 20"; exit 1; fi
           (cd release && sha256sum Universal-ImGui-Hook-* > SHA256SUMS && cat SHA256SUMS)
           ls -l release
       - uses: actions/attest-build-provenance@v4
@@ -718,7 +788,7 @@ jobs:
             fi
           fi
           cat highlights.md
-      - uses: softprops/action-gh-release@v3
+      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           files: release/*
           body_path: highlights.md

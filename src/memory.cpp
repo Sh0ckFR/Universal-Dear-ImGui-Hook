@@ -181,16 +181,32 @@ std::vector<MemoryRegion> OutsideScanMemory(const MemoryRegion& region) {
     return parts;
 }
 
-std::string Locate(uintptr_t address, const std::vector<LoadedModule>& modules) {
+// The module of `modules`, sorted by base, that holds `address`; null when none does.
+const LoadedModule* ModuleAt(uintptr_t address, const std::vector<LoadedModule>& modules) {
     auto it = std::upper_bound(modules.begin(), modules.end(), address, [](uintptr_t a, const LoadedModule& m) { return a < m.base; });
     if (it == modules.begin())
-        return "-";
+        return nullptr;
     --it;
-    if (address - it->base >= it->size)
+    return address - it->base < it->size ? &*it : nullptr;
+}
+
+std::string Locate(uintptr_t address, const std::vector<LoadedModule>& modules) {
+    const LoadedModule* module = ModuleAt(address, modules);
+    if (!module)
         return "-";
     char offset[32];
-    snprintf(offset, sizeof(offset), "+0x%" PRIxPTR, address - it->base);
-    return it->name + offset;
+    snprintf(offset, sizeof(offset), "+0x%" PRIxPTR, address - module->base);
+    return module->name + offset;
+}
+
+// The writable memory of the process, without the memory of the scan itself.
+std::vector<MemoryRegion> WritableRegions() {
+    std::vector<MemoryRegion> regions;
+    for (const MemoryRegion& region : MemoryRegions())
+        if (region.writable)
+            for (const MemoryRegion& part : OutsideScanMemory(region))
+                regions.push_back(part);
+    return regions;
 }
 
 bool SameName(const std::string& a, const std::string& b) {
@@ -337,11 +353,6 @@ bool ParseAddress(const std::string& text, uintptr_t& address) {
     return ResolveAddress(text, names ? SortedModules() : std::vector<LoadedModule>(), address);
 }
 
-std::string WithPayload(std::string text, std::vector<uint8_t>& payload) {
-    payload.assign(text.begin(), text.end());
-    return "ok " + std::to_string(payload.size());
-}
-
 std::string Modules(std::vector<uint8_t>& payload) {
     std::string text;
     char line[64];
@@ -349,7 +360,7 @@ std::string Modules(std::vector<uint8_t>& payload) {
         snprintf(line, sizeof(line), "0x%" PRIxPTR " 0x%zx ", module.base, module.size);
         text += line + module.name + "\n";
     }
-    return WithPayload(text, payload);
+    return Payload(text, payload);
 }
 
 std::string Read(const std::string& rest, std::vector<uint8_t>& payload) {
@@ -402,12 +413,7 @@ std::string Find(const std::string& rest) {
     g_count = 0;
     size_t size = Size(type);
     size_t total = 0;
-    std::vector<MemoryRegion> regions;
-    for (const MemoryRegion& region : MemoryRegions())
-        if (region.writable)
-            for (const MemoryRegion& part : OutsideScanMemory(region))
-                regions.push_back(part);
-    for (const MemoryRegion& region : regions) {
+    for (const MemoryRegion& region : WritableRegions()) {
         if (StopRequested())
             return "error the remote control is stopping";
         for (size_t offset = 0; offset < region.size; offset += kChunk) {
@@ -492,7 +498,7 @@ std::string Results(const std::string& rest, std::vector<uint8_t>& payload) {
         snprintf(line, sizeof(line), "0x%" PRIxPTR " ", match.address);
         text += line + Format(bits, g_type) + " " + Locate(match.address, modules) + "\n";
     }
-    return WithPayload(text, payload);
+    return Payload(text, payload);
 }
 
 std::string Pointer(const std::string& rest, std::vector<uint8_t>& payload) {
@@ -508,7 +514,7 @@ std::string Pointer(const std::string& rest, std::vector<uint8_t>& payload) {
     char line[64];
     snprintf(line, sizeof(line), "address 0x%" PRIxPTR " ", address);
     text += line + Locate(address, modules) + "\n";
-    return WithPayload(text, payload);
+    return Payload(text, payload);
 }
 
 std::string Pointers(const std::string& rest, std::vector<uint8_t>& payload) {
@@ -529,7 +535,7 @@ std::string Pointers(const std::string& rest, std::vector<uint8_t>& payload) {
         snprintf(line, sizeof(line), " +0x%" PRIxPTR "\n", hit.delta);
         text += line;
     }
-    return WithPayload(text, payload);
+    return Payload(text, payload);
 }
 
 std::string Pattern(const std::string& rest, std::vector<uint8_t>& payload) {
@@ -566,7 +572,7 @@ std::string Pattern(const std::string& rest, std::vector<uint8_t>& payload) {
         snprintf(line, sizeof(line), "0x%" PRIxPTR " ", address);
         text += line + Locate(address, modules) + "\n";
     }
-    return WithPayload(text, payload);
+    return Payload(text, payload);
 }
 
 } // namespace
@@ -638,11 +644,7 @@ bool ScanPointers(uintptr_t target, size_t maxOffset, size_t limit, bool (*cance
         std::lock_guard<std::mutex> lock(g_scanMutex);
         if (!EnsureScanMemory())
             return true;
-        std::vector<MemoryRegion> regions;
-        for (const MemoryRegion& region : MemoryRegions())
-            if (region.writable)
-                for (const MemoryRegion& part : OutsideScanMemory(region))
-                    regions.push_back(part);
+        std::vector<MemoryRegion> regions = WritableRegions();
         uintptr_t low = target >= maxOffset ? target - maxOffset : 0;
         for (const MemoryRegion& region : regions) {
             if (cancelled && cancelled())
@@ -662,7 +664,7 @@ bool ScanPointers(uintptr_t target, size_t maxOffset, size_t limit, bool (*cance
         }
     }
     for (PointerHit& hit : found)
-        hit.inModule = Locate(hit.location, modules) != "-";
+        hit.inModule = ModuleAt(hit.location, modules) != nullptr;
     // Those in a module first, then the closest to the target.
     std::stable_sort(found.begin(), found.end(),
                      [](const PointerHit& a, const PointerHit& b) { return a.inModule != b.inModule ? a.inModule : a.delta < b.delta; });
@@ -717,15 +719,15 @@ bool HandleMemory(const std::string& command, const std::string& rest, std::vect
     if (std::find_if(std::begin(kCommands), std::end(kCommands), [&](const char* name) { return command == name; }) == std::end(kCommands))
         return false;
     if (!GetConfig().remoteMemory) {
-        answer = "error memory access is off: set config.remoteMemory in example/config.cpp and rebuild the library";
+        answer = kMemoryOff;
         return true;
     }
     if ((command == "pointer" || command == "pointers") && !GetConfig().aiAdvancedFeatures) {
-        answer = "error the advanced features are off: set config.aiAdvancedFeatures in example/config.cpp and rebuild the library";
+        answer = kAdvancedOff;
         return true;
     }
     if (!MemoryAllowed()) {
-        answer = "error the player paused the memory tools in the AI Advanced Features window of the overlay";
+        answer = kMemoryPaused;
         return true;
     }
     if (command == "pointer")

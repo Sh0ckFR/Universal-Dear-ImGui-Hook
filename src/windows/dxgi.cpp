@@ -3,9 +3,7 @@
 #include <d3d11.h>
 #include <dxgi1_6.h>
 
-#include <algorithm>
 #include <mutex>
-#include <vector>
 
 namespace uih::detail {
 namespace {
@@ -32,19 +30,31 @@ ResizeBuffersFn g_resizeBuffers = nullptr;
 ResizeBuffers1Fn g_resizeBuffers1 = nullptr;
 SetColorSpace1Fn g_setColorSpace1 = nullptr;
 
-// The color spaces the game set on its swap chains: HDR10 stores BT.2020
-// colors encoded with the PQ curve. DXGI has no getter for the color space.
-std::mutex g_pqMutex;
-std::vector<std::pair<IDXGISwapChain*, bool>> g_colorSpaces;
+// The color space the game set on a swap chain: HDR10 stores BT.2020 colors
+// encoded with the PQ curve. DXGI has no getter for the color space, so the
+// hook keeps it on the swap chain, as private data: it goes with the swap
+// chain, and a new one created at the address of a released one does not
+// inherit it. A mark left by an earlier Install() is ignored, since the game
+// may have changed the color space while the hooks were off.
+// {6B1E4C52-3F7A-4D2B-9C61-8E0A5D7F2B14}
+constexpr GUID kColorSpaceGuid = {0x6b1e4c52, 0x3f7a, 0x4d2b, {0x9c, 0x61, 0x8e, 0x0a, 0x5d, 0x7f, 0x2b, 0x14}};
+struct ColorSpaceMark {
+    uint64_t install;
+    uint32_t pq;
+};
+// Unique to each Install(): the performance counter when it ran.
+std::atomic<uint64_t> g_install{0};
 
 // D3D10 devices also expose ID3D11Device, so D3D10 is probed before D3D11.
 const DxgiPresenter* const kPresenters[] = {&kD3D12Presenter, &kD3D10Presenter, &kD3D11Presenter};
-const DxgiPresenter* g_presenter = nullptr;
+// Set and cleared by any thread that presents: read once, into a local,
+// before it is used. The presenters are constants, so only null matters.
+std::atomic<const DxgiPresenter*> g_presenter{nullptr};
 std::atomic<bool> g_deviceRemoved{false};
 
 void Teardown() {
-    if (g_presenter)
-        g_presenter->Teardown();
+    if (const DxgiPresenter* presenter = g_presenter.load())
+        presenter->Teardown();
 }
 
 // False for the swap chains of a translation layer such as DXVK.
@@ -73,25 +83,28 @@ void OnPresent(IDXGISwapChain* swapChain, UINT flags) {
     // Drivers present Vulkan through a DXGI swap chain of their own, some from a thread of their own.
     if (VulkanPresenting() && ImplementedByWindows(swapChain))
         return;
-    if (g_presenter && ActiveBackend() != g_presenter->backend)
+    const DxgiPresenter* presenter = g_presenter.load();
+    if (presenter && ActiveBackend() != presenter->backend) {
+        presenter = nullptr;
         g_presenter = nullptr;
-    if (!g_presenter) {
-        const DxgiPresenter* presenter = PresenterFor(swapChain);
+    }
+    if (!presenter) {
+        presenter = PresenterFor(swapChain);
         if (!presenter || !ShouldRender(presenter->backend) || !ClaimBackend(presenter->backend))
             return;
         g_presenter = presenter;
     }
-    if (ShouldRender(g_presenter->backend)) {
+    if (ShouldRender(presenter->backend)) {
         DXGI_SWAP_CHAIN_DESC desc{};
         swapChain->GetDesc(&desc);
         DrawOverlay(SwapchainKey(swapChain), SwapChainWindow(swapChain, desc), [&] {
-            if (PresenterFor(swapChain) == g_presenter) {
-                g_presenter->Render(swapChain);
+            if (PresenterFor(swapChain) == presenter) {
+                presenter->Render(swapChain);
                 return;
             }
             // The swap chain that takes the overlay belongs to another version of Direct3D.
-            g_presenter->Teardown();
-            ReleaseBackend(g_presenter->backend);
+            presenter->Teardown();
+            ReleaseBackend(presenter->backend);
             g_presenter = nullptr;
         });
     }
@@ -116,31 +129,31 @@ HRESULT AfterPresent(HRESULT result) {
 HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags) {
     ScopedCall call;
     Guarded([&] { OnPresent(swapChain, flags); });
-    if (g_presenter)
-        ServiceTeardown(g_presenter->backend, Teardown);
+    if (const DxgiPresenter* presenter = g_presenter.load())
+        ServiceTeardown(presenter->backend, Teardown);
     return AfterPresent(g_present(swapChain, syncInterval, flags));
 }
 
 HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* swapChain, UINT syncInterval, UINT flags, const DXGI_PRESENT_PARAMETERS* params) {
     ScopedCall call;
     Guarded([&] { OnPresent(swapChain, flags); });
-    if (g_presenter)
-        ServiceTeardown(g_presenter->backend, Teardown);
+    if (const DxgiPresenter* presenter = g_presenter.load())
+        ServiceTeardown(presenter->backend, Teardown);
     return AfterPresent(g_present1(swapChain, syncInterval, flags, params));
 }
 
 HRESULT STDMETHODCALLTYPE HookResizeBuffers(IDXGISwapChain* swapChain, UINT bufferCount, UINT width, UINT height, DXGI_FORMAT format, UINT flags) {
     ScopedCall call;
-    if (g_presenter)
-        g_presenter->PreResize(swapChain);
+    if (const DxgiPresenter* presenter = g_presenter.load())
+        presenter->PreResize(swapChain);
     return g_resizeBuffers(swapChain, bufferCount, width, height, format, flags);
 }
 
 HRESULT STDMETHODCALLTYPE HookResizeBuffers1(IDXGISwapChain3* swapChain, UINT bufferCount, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
                                              const UINT* nodeMasks, IUnknown* const* queues) {
     ScopedCall call;
-    if (g_presenter)
-        g_presenter->PreResize(swapChain);
+    if (const DxgiPresenter* presenter = g_presenter.load())
+        presenter->PreResize(swapChain);
     return g_resizeBuffers1(swapChain, bufferCount, width, height, format, flags, nodeMasks, queues);
 }
 
@@ -172,18 +185,18 @@ HRESULT STDMETHODCALLTYPE HookSetColorSpace1(IDXGISwapChain3* swapChain, DXGI_CO
     ScopedCall call;
     HRESULT hr = g_setColorSpace1(swapChain, colorSpace);
     if (SUCCEEDED(hr)) {
-        std::lock_guard<std::mutex> lock(g_pqMutex);
-        bool pq = colorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
-        auto it = std::find_if(g_colorSpaces.begin(), g_colorSpaces.end(), [&](const auto& entry) { return entry.first == swapChain; });
-        if (it != g_colorSpaces.end())
-            it->second = pq;
-        else
-            g_colorSpaces.emplace_back(swapChain, pq);
+        ColorSpaceMark mark{};
+        mark.install = g_install;
+        mark.pq = colorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+        swapChain->SetPrivateData(kColorSpaceGuid, sizeof(mark), &mark);
     }
     return hr;
 }
 
 bool Install() {
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    g_install = static_cast<uint64_t>(now.QuadPart);
     g_module = LoadLibraryW(L"d3d11.dll");
     auto create = GetProc<D3D11CreateDeviceAndSwapChainFn>(g_module, "D3D11CreateDeviceAndSwapChain");
     if (!create)
@@ -247,6 +260,7 @@ void Uninstall() {
     g_present1 = nullptr;
     g_resizeBuffers = nullptr;
     g_resizeBuffers1 = nullptr;
+    g_setColorSpace1 = nullptr;
     if (g_module) {
         FreeLibrary(g_module);
         g_module = nullptr;
@@ -282,12 +296,10 @@ void EncodeColors(IDXGISwapChain* swapChain, DXGI_FORMAT format, ImDrawData* dra
     if (format != DXGI_FORMAT_R10G10B10A2_UNORM && format != DXGI_FORMAT_R10G10B10A2_TYPELESS)
         return;
     int set = -1;
-    {
-        std::lock_guard<std::mutex> lock(g_pqMutex);
-        for (const auto& [chain, pq] : g_colorSpaces)
-            if (chain == swapChain)
-                set = pq;
-    }
+    ColorSpaceMark mark{};
+    UINT size = sizeof(mark);
+    if (SUCCEEDED(swapChain->GetPrivateData(kColorSpaceGuid, &size, &mark)) && size == sizeof(mark) && mark.install == g_install)
+        set = mark.pq != 0;
     if (set < 0)
         set = OnHdrOutput(swapChain);
     if (set)
