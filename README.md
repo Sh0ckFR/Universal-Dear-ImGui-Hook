@@ -12,9 +12,9 @@
 
 [Quick start](#quick-start) · [Features](#features) · [AI & MCP](#remote-control-by-an-ai-assistant) · [In-game Claude chat](docs/AI_CHAT.md) · [API](#api) · [Building](#building) · [Compatibility](docs/COMPATIBILITY.md)
 
-[![Watch the live technical demo (0:42, 1080p)](docs/demo-poster.png)](docs/demo.mp4)
+[![Live technical demo (click for 30 FPS MP4)](docs/demo.gif)](docs/demo.mp4?raw=1)
 
-*Live 42 s technical demo ([docs/demo.mp4](docs/demo.mp4)): runtime D3D11 injection, custom MCP tools, game clock pause/slow-mo, memory scan & freeze, DR3 hardware breakpoint + Zydis NOP patch, and live Unreal Engine 5.8 SDK dump.*
+*Live 42 s technical demo ([download/play 720p 30 FPS MP4](docs/demo.mp4?raw=1)): runtime D3D11 injection, custom MCP tools, game clock pause/slow-mo, memory scan & freeze, DR3 hardware breakpoint + Zydis NOP patch, and live Unreal Engine 5.8 SDK dump.*
 
 </div>
 
