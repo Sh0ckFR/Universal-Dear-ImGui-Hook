@@ -25,9 +25,9 @@ flowchart LR
 
 ## Step 1: get the library with the chat on
 
-Download the `-ai` library from a [release](https://github.com/Sh0ckFR/Universal-Dear-ImGui-Hook/releases) that matches the game's architecture, such as `Universal-ImGui-Hook-msvc-x64-ai.dll` (see [Quick start](../README.md#quick-start)): it ships with the settings below already enabled.
+Download the `-ai` library from a [release](https://github.com/Sh0ckFR/Universal-Dear-ImGui-Hook/releases) that matches the game's architecture, such as `Universal-ImGui-Hook-msvc-x64-ai.dll` (see [Quick start](../README.md#quick-start)): it ships with the settings below already enabled. The `-advanced` variant enables the chat as well, without memory access.
 
-Or build it yourself. Either configure CMake with `-DUIH_EXAMPLE_AI=ON`, or edit `example/config.cpp`:
+Or build it yourself. Either configure CMake with `-DUIH_EXAMPLE_VARIANT=ai` (or `advanced` without memory access), or edit `example/config.cpp`:
 
 ```cpp
 config.remoteControl = true;        // the game can be controlled through a local pipe or socket

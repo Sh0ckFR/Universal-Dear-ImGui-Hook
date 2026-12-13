@@ -64,8 +64,18 @@ Grab the binary matching the **game's** architecture from [Releases](https://git
 | Windows, 32-bit | `Universal-ImGui-Hook-msvc-Win32.dll` |
 | Linux, x86-64 / ARM64 | `Universal-ImGui-Hook-linux-x86_64.so` / `-linux-aarch64.so` *(glibc 2.28+)* |
 
-> [!TIP]
-> Want the AI features out of the box? Grab the `-ai` variant (e.g., `Universal-ImGui-Hook-msvc-x64-ai.dll`), which ships with the [in-game Claude chat](docs/AI_CHAT.md) and all [MCP tools](docs/MCP.md) enabled. Use for single-player games only.
+Each platform file ships in **five variants** (suffix before `.dll`/`.so`, e.g., `Universal-ImGui-Hook-msvc-x64-ai.dll`):
+
+| Suffix | Enabled settings | Pick this variant when you want to |
+| --- | --- | --- |
+| *(none)* | Menu only | Add [your own ImGui menu](#writing-your-menu) with no AI remote control |
+| `-remote` | `remoteControl` | Let an AI assistant see and play the game (screenshots, banners, input, [custom tools](docs/MCP.md#tools-of-your-own)) |
+| `-memory` | `remoteControl`, `remoteMemory` | Also scan/edit memory, inspect [Unity & Unreal objects](docs/MCP.md#engine-tools), and dump the [C++ SDK](docs/UNREAL_SDK.md) |
+| `-advanced` | `remoteControl`, `aiAdvancedFeatures` | Use the [in-game Claude chat](docs/AI_CHAT.md), typing, mouse dragging, and game speed control without memory access |
+| `-ai` | All three | Everything above, plus the in-game **Engine** tab, function calls, pointer chains, watch list/freeze, *What writes*, Zydis disassembly, patching, and signatures |
+
+> [!WARNING]
+> Use the suffixed variants (`-remote`, `-memory`, `-advanced`, `-ai`) on **single-player games only**: any local program can then control the game, and with `-memory` or `-ai`, read and write its memory. When in doubt on a single-player game, take `-ai`.
 
 <details>
 <summary>Verify downloaded binaries (SHA256 & GitHub attestation)</summary>
@@ -90,7 +100,7 @@ cmake --preset linux && cmake --build --preset linux
 LD_PRELOAD=$PWD/build/linux/Universal-ImGui-Hook.so ./game
 ```
 
-See [Building](#building) for MinGW-w64, cross-compilation, and CMake options (including `-DUIH_EXAMPLE_AI=ON`).
+See [Building](#building) for MinGW-w64, cross-compilation, and CMake options (including `-DUIH_EXAMPLE_VARIANT=remote|memory|advanced|ai`).
 
 ### 3. Make it yours
 
@@ -188,7 +198,7 @@ Link `uih::uih` via CMake `FetchContent` to pull in `include/uih.h` and Dear ImG
 include(FetchContent)
 FetchContent_Declare(uih
     GIT_REPOSITORY https://github.com/Sh0ckFR/Universal-Dear-ImGui-Hook.git
-    GIT_TAG v2.1.1)
+    GIT_TAG v2.1.2)
 FetchContent_MakeAvailable(uih)
 target_link_libraries(my_overlay PRIVATE uih::uih)
 ```
@@ -207,7 +217,7 @@ flowchart LR
 
 ### Quick setup
 
-1. **Load an `-ai` build** (or build with `-DUIH_EXAMPLE_AI=ON`) into a single-player game and verify with `python remote/uih_mcp.py check`.
+1. **Load a release variant** (`-remote`, `-memory`, `-advanced`, or `-ai` — or build with `-DUIH_EXAMPLE_VARIANT=ai`) into a single-player game and verify with `python remote/uih_mcp.py check`.
 2. **Connect your assistant** — choose either:
    - **In-game Claude chat**: run `python remote/uih_chat.py`, press `INSERT` in-game, and open **AI Advanced Features → Chat**.
    - **Claude Code (MCP)**:
@@ -357,7 +367,8 @@ Pass options at configure time (e.g., `-DUIH_BUILD_TESTS=ON`):
 | Option | Default | Effect |
 | --- | --- | --- |
 | `UIH_BUILD_EXAMPLE` | `ON` *(top-level)* | Builds the example DLL or `.so` |
-| `UIH_EXAMPLE_AI` | `OFF` | Enables `remoteControl`, `remoteMemory`, and `aiAdvancedFeatures` in the example build (matches `-ai` releases) |
+| `UIH_EXAMPLE_VARIANT` | `""` | Builds a release variant: empty (menu only), `remote`, `memory`, `advanced`, or `ai` |
+| `UIH_EXAMPLE_AI` | `OFF` | Shorthand for `UIH_EXAMPLE_VARIANT=ai` |
 | `UIH_BUILD_TESTS` | `OFF` | Builds `uih_host` and registers the CTest suite |
 | `UIH_STATIC_RUNTIME` | `ON` *(top-level)* | Links the C and C++ runtimes statically |
 | `UIH_SANITIZE` | `OFF` | Enables ASan + UBSan on Linux with GCC |

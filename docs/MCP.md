@@ -14,7 +14,7 @@ For the built-in in-game chat window powered by Claude Code, see [Talk to Claude
 
 ### 1. Enable remote control and load the library
 
-Download an `-ai` release build (which enables all three flags), or set the flags you need in `example/config.cpp` (or pass `-DUIH_EXAMPLE_AI=ON` to CMake) and load the library into the game as described in [step 1](AI_CHAT.md#step-1-get-the-library-with-the-chat-on) and [step 2](AI_CHAT.md#step-2-load-the-library-into-the-game) of the chat guide.
+Download a release variant (`-remote`, `-memory`, `-advanced`, or `-ai` — see [Quick start](../README.md#quick-start)), or configure CMake with `-DUIH_EXAMPLE_VARIANT=remote|memory|advanced|ai` (or edit `example/config.cpp`), then load the library into the game as described in [step 1](AI_CHAT.md#step-1-get-the-library-with-the-chat-on) and [step 2](AI_CHAT.md#step-2-load-the-library-into-the-game) of the chat guide.
 
 Only `config.remoteControl` is required; `remoteMemory` and `aiAdvancedFeatures` unlock additional tools. `config.remotePipe` names the local pipe (`\\.\pipe\universal-imgui-hook`) or Unix socket (`$XDG_RUNTIME_DIR/universal-imgui-hook`). Verify the connection at any time with:
 
