@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "universal-imgui-hook": {
+      "command": "python",
+      "args": ["remote/uih_mcp.py"]
+    }
+  }
+}

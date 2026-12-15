@@ -1,0 +1,17 @@
+{
+  "name": "universal-imgui-hook",
+  "displayName": "Universal Dear ImGui Hook",
+  "version": "2.1.2",
+  "description": "See, play, and inspect single-player DirectX, Vulkan, and OpenGL games through the Universal-Dear-ImGui-Hook MCP server, including memory/code tools and Unity/Unreal exploration.",
+  "author": {
+    "name": "Sh0ckFR",
+    "url": "https://github.com/Sh0ckFR"
+  },
+  "homepage": "https://github.com/Sh0ckFR/Universal-Dear-ImGui-Hook",
+  "repository": "https://github.com/Sh0ckFR/Universal-Dear-ImGui-Hook",
+  "suggestedPrompts": [
+    "Look at the running game with a screenshot and tell me what you see",
+    "Scan memory for my health, find a static pointer to it, and freeze it",
+    "Inspect the Unity or Unreal Engine classes in this game and dump a C++ SDK"
+  ]
+}

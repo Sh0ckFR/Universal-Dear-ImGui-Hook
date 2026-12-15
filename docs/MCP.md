@@ -1,14 +1,14 @@
 # AI Remote Control & MCP Reference
 
-Universal-Dear-ImGui-Hook lets any [Model Context Protocol](https://modelcontextprotocol.io) (MCP) assistant — Claude Code, Claude Desktop, Cursor, or your own client — see the game, show messages to the player, send keyboard and mouse input, inspect memory and code, and browse live Unity and Unreal Engine objects. It works on every supported graphics API, including X11, XWayland, and native Wayland on Linux.
+Universal-Dear-ImGui-Hook lets any [Model Context Protocol](https://modelcontextprotocol.io) (MCP) assistant — Antigravity IDE, Gemini CLI, Claude Code, Claude Desktop, Cursor, or your own client — see the game, show messages to the player, send keyboard and mouse input, inspect memory and code, and browse live Unity and Unreal Engine objects. It works on every supported graphics API, including X11, XWayland, and native Wayland on Linux.
 
 ```mermaid
 flowchart LR
-    A["MCP assistant<br/>(Claude Code, Cursor, …)"] -- "MCP on stdin/stdout" --> B["remote/uih_mcp.py"]
+    A["MCP assistant<br/>(Antigravity, Gemini CLI, Claude Code, …)"] -- "MCP on stdin/stdout" --> B["remote/uih_mcp.py"]
     B -- "named pipe / Unix socket" --> C["Library in the game"]
 ```
 
-For the built-in in-game chat window powered by Claude Code, see [Talk to Claude from the game](AI_CHAT.md).
+For the built-in in-game chat window (powered by Claude Code or Gemini CLI), see [In-game AI chat](AI_CHAT.md).
 
 ## Setup
 
@@ -25,6 +25,37 @@ python remote/uih_mcp.py check
 ### 2. Register the MCP server with your assistant
 
 Register `remote/uih_mcp.py` once — your assistant starts it automatically when a session opens and communicates over stdin/stdout.
+
+**Antigravity IDE:**
+
+- **Automatic in this repository**: opening this repository in Antigravity IDE automatically discovers the bundled workspace plugin at `.agents/plugins/universal-imgui-hook/`, which registers the `universal-imgui-hook` MCP server, workflow rules, and `game-remote-control` skill.
+- **Global (use from any workspace)**: add the server to `~/.gemini/config/mcp_config.json` (on Windows, `%USERPROFILE%\.gemini\config\mcp_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "universal-imgui-hook": {
+      "command": "python",
+      "args": ["C:/path/to/Universal-Dear-ImGui-Hook/remote/uih_mcp.py"]
+    }
+  }
+}
+```
+
+**Gemini CLI:**
+
+- **Automatic in this repository**: `.gemini/settings.json` registers `universal-imgui-hook` automatically when you run `gemini` in the repository root.
+- **Global install as a Gemini CLI extension** (bundles `GEMINI.md` + the MCP server):
+
+```sh
+gemini extensions install https://github.com/Sh0ckFR/Universal-Dear-ImGui-Hook
+```
+
+- **Or register manually**:
+
+```sh
+gemini mcp add universal-imgui-hook python C:/path/to/Universal-Dear-ImGui-Hook/remote/uih_mcp.py
+```
 
 **Claude Code:**
 

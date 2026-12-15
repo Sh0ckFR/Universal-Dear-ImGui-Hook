@@ -1,4 +1,4 @@
-"""MCP server that lets an AI assistant, such as Claude Code, see and play a game.
+"""MCP server that lets an AI assistant (Antigravity IDE, Gemini CLI, Claude Code, Cursor, …) see and play a game.
 
 The game runs the library with config.remoteControl set in example/config.cpp,
 which serves the commands of src/remote.cpp on a local named pipe on Windows,
@@ -25,7 +25,7 @@ import time
 import zlib
 
 PIPE_NAME = "universal-imgui-hook"
-PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
+PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 TOOLS = [
     {
@@ -293,7 +293,8 @@ TOOLS += [
             "properties": {
                 "action": {"type": "string", "enum": ["start", "results", "stop"]},
                 "address": ADDRESS,
-                "size": {"type": "integer", "enum": [1, 2, 4, 8], "description": "Bytes watched, 4 by default; the address must be a multiple of it."},
+                "size": {"type": "integer", "minimum": 1, "maximum": 8,
+                         "description": "Bytes watched: 1, 2, 4, or 8 (4 by default); the address must be a multiple of it."},
                 "access": {"type": "boolean", "description": "Also the instructions that read the value; false by default."},
             },
             "required": ["action"],
@@ -377,8 +378,9 @@ TOOLS += [
                 "class": CLASS,
                 "field": {"type": "string", "description": "Such as health, or position.x."},
                 "object": OBJECT,
-                "value": {"type": ["string", "number", "boolean", "null", "object"], "description": "A number, true or false, a "
-                          "string, null, the address of an object for a reference, or a JSON object for an Unreal struct."},
+                "value": {"anyOf": [{"type": "string"}, {"type": "number"}, {"type": "boolean"}, {"type": "object"}],
+                          "description": "A number, true or false, a string, \"null\", the address of an object for a reference, "
+                          "or a JSON object for an Unreal struct."},
             },
             "required": ["class", "field"],
         },
@@ -399,7 +401,8 @@ TOOLS += [
                            "have spaces, such as Get Health Ratio."},
                 "object": {**OBJECT, "description": "For a method that is not static: the object it is called on."},
                 "arguments": {"type": "array", "description": "In the order of the parameters; the method is picked by its name and "
-                              "number of parameters.", "items": {}},
+                              "number of parameters.",
+                              "items": {"anyOf": [{"type": "string"}, {"type": "number"}, {"type": "boolean"}, {"type": "object"}]}},
             },
             "required": ["class", "method"],
         },
@@ -656,7 +659,7 @@ def game_tools():
     try:
         _, data = request("tools", payload=text_payload)
         tools = json.loads(data.decode("utf-8"))
-    except (GameError, ValueError):
+    except (GameError, ValueError, OSError):
         return []
     return [tool for tool in tools if isinstance(tool, dict) and TOOL_NAME.match(str(tool.get("name", "")))
             and tool["name"] not in BUILTIN_TOOLS and isinstance(tool.get("inputSchema"), dict)]
