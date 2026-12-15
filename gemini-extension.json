@@ -1,0 +1,12 @@
+{
+  "name": "universal-imgui-hook",
+  "version": "2.1.2",
+  "description": "Control, inspect, and debug single-player DirectX, Vulkan, and OpenGL games through Universal-Dear-ImGui-Hook's MCP server.",
+  "contextFileName": "GEMINI.md",
+  "mcpServers": {
+    "universal-imgui-hook": {
+      "command": "python",
+      "args": ["${extensionPath}/remote/uih_mcp.py"]
+    }
+  }
+}

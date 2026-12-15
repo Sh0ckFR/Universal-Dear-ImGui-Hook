@@ -1,11 +1,11 @@
-# Talk to Claude from the game
+# Talk to an AI assistant from the game
 
-Chat with [Claude](https://claude.com/claude-code) in a window drawn over the game: ask it what it sees, or tell it what to do. It looks at the game, plays it, reads or changes its memory, and answers in the chat as it works.
+Chat with [Claude Code](https://claude.com/claude-code) or [Gemini CLI](https://github.com/google-gemini/gemini-cli) in a window drawn over the game: ask what it sees, or tell it what to do. It looks at the game, plays it, reads or changes its memory, and streams answers into the chat as it works.
 
 ```mermaid
 flowchart LR
     A["Chat tab of the<br/>AI Advanced Features window"] -- "your messages" --> B["remote/uih_chat.py<br/>(the bridge)"]
-    B -- "claude -p, one for<br/>the conversation" --> C["Claude Code"]
+    B -- "claude -p or gemini -p" --> C["Claude Code / Gemini CLI"]
     C -- "game tools" --> D["remote/uih_mcp.py"]
     D -- "screenshots, keys,<br/>clicks, memory" --> E["The library in the game"]
     B -- "the answers" --> A
@@ -18,7 +18,7 @@ flowchart LR
 
 | Requirement | Details |
 | --- | --- |
-| **Claude Code** | [Installed](https://claude.com/claude-code) and signed in: `claude` must start in a terminal. The chat uses your Claude Code plan. |
+| **Claude Code or Gemini CLI** | [Claude Code](https://claude.com/claude-code) (`claude`) or [Gemini CLI](https://github.com/google-gemini/gemini-cli) (`gemini`) installed and signed in on your `PATH`. |
 | **Python** | 3.8 or newer, from [python.org](https://www.python.org) on Windows. Standard library only (nothing to install with `pip`). The commands below use `python`; on Linux, use `python3`. |
 | **This repository** | Cloned, to run the scripts in `remote/` (and to build the library if you do not use a prebuilt release). |
 | **A single-player game** | Anti-cheat systems detect injected DLLs. |
@@ -72,13 +72,14 @@ Add `--pipe <name>` if you changed `config.remotePipe`.
 In a terminal opened in the repository (keep it open while you play):
 
 ```sh
-python remote/uih_chat.py
+python remote/uih_chat.py                     # auto-detects claude, then gemini
+python remote/uih_chat.py --assistant gemini  # explicitly use Gemini CLI
 ```
 
 It prints `Connected` once it finds the game. You can start it before or after the game, in any order: it waits for the game and reconnects automatically after a restart.
 
 > [!NOTE]
-> You do not need to run `remote/uih_mcp.py` manually for the chat: the bridge passes it to Claude Code, which starts it once and keeps it alive for the conversation. Run without arguments, `uih_mcp.py` is an MCP server waiting for a client on stdin.
+> You do not need to run `remote/uih_mcp.py` manually for the chat: the bridge passes it to Claude Code or Gemini CLI, which connects to it automatically. Run without arguments, `uih_mcp.py` is an MCP server waiting for a client on stdin.
 
 ## Step 4: chat
 
@@ -98,16 +99,18 @@ When Claude needs to play, it closes the overlay menu so the game receives keybo
 
 | Option | Default | Effect |
 | --- | --- | --- |
+| `--assistant <name>` | `auto` | `auto` (picks `claude`, then `gemini`), `claude`, or `gemini` |
 | `--pipe <name>` | `universal-imgui-hook` | Matches `config.remotePipe` if you changed it |
-| `--model <model>` | Claude Code's default | `sonnet` answers faster, `opus` thinks deeper |
+| `--model <model>` | CLI default | Model name (e.g., `sonnet`/`opus` for Claude Code, `gemini-2.5-pro` for Gemini CLI) |
 | `--claude <path>` | `claude` on `PATH` | Path to the Claude Code executable |
+| `--gemini <path>` | `gemini` on `PATH` | Path to the Gemini CLI executable |
 
 <details>
-<summary>How the bridge runs Claude Code</summary>
+<summary>How the bridge runs Claude Code and Gemini CLI</summary>
 
-- It runs Claude Code headless (`claude -p`) with only the tools of `remote/uih_mcp.py` — no shell access and no file system tools.
-- It starts Claude Code as soon as it finds the game and keeps the process alive for the whole conversation, so responses start immediately without reloading Claude Code. **New conversation** starts a fresh process.
-- It runs from its own folder in the temporary directory, so none of your project `CLAUDE.md` files apply. The conversation is stored there: if Claude Code stops unexpectedly, the next message resumes it.
+- **Claude Code**: runs headless (`claude -p`) with `--input-format stream-json --output-format stream-json`, `--strict-mcp-config`, and `--tools ""` so only `remote/uih_mcp.py` tools are available (no shell or file access). It stays alive across turns in an isolated temporary directory (`uih-chat-claude`).
+- **Gemini CLI**: runs headless (`gemini -p`) with `--output-format stream-json --yolo --allowed-mcp-server-names uih-game` and `--resume` across turns inside an isolated temporary directory (`uih-chat-gemini`) whose `.gemini/settings.json` registers only `uih-game` and excludes built-in shell/file tools.
+- Because each backend runs from its own temp folder, none of your project `CLAUDE.md` or `GEMINI.md` files interfere with gameplay.
 
 </details>
 
@@ -117,11 +120,11 @@ When Claude needs to play, it closes the overlay menu so the game receives keybo
 | --- | --- |
 | `INSERT` shows nothing | The library is not loaded in the game process: inject it into the process that owns the game window, matching its architecture (x64 DLL for a 64-bit game). Some launchers spawn the game as a child process (for example, Godot's `_console.exe`). |
 | Bridge stays on `Waiting for the game` | Same as above, or `config.remoteControl` is `false`, or another game already holds the pipe: close it, or assign each game its own `remotePipe` and `--pipe`. |
-| `The game refuses the chat` | `config.aiAdvancedFeatures` is `false`: enable it and rebuild, or use an `-ai` release build. |
+| `The game refuses the chat` | `config.aiAdvancedFeatures` is `false`: enable it and rebuild, or use an `-advanced` or `-ai` release build. |
 | **Claude is not connected** in the chat | `remote/uih_chat.py` is not running, or uses a different `--pipe` name. |
-| `Claude Code is not on the PATH` | Install Claude Code, or pass its location with `--claude`. |
-| `Claude Code failed` in the chat | Run `claude` once in a terminal and sign in. |
-| Claude cannot press keys or read memory | The switches at the top of the **AI Advanced Features** window are off, or `config.remoteMemory` is `false`. |
+| `Claude Code` or `Gemini CLI is not on the PATH` | Install the CLI, or pass its location with `--claude` or `--gemini`. |
+| `Claude Code failed` / `Gemini CLI failed` | Run `claude` or `gemini` once in a terminal and complete sign-in. |
+| Assistant cannot press keys or read memory | The switches at the top of the **AI Advanced Features** window are off, or `config.remoteMemory` is `false`. |
 
 ## See also
 
