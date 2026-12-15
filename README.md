@@ -10,7 +10,7 @@
 ![platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20Steam%20Deck-blue)
 ![MCP](https://img.shields.io/badge/AI-MCP%20server-8A2BE2)
 
-[Quick start](#quick-start) · [Features](#features) · [AI & MCP](#remote-control-by-an-ai-assistant) · [In-game Claude chat](docs/AI_CHAT.md) · [API](#api) · [Building](#building) · [Compatibility](docs/COMPATIBILITY.md)
+[Quick start](#quick-start) · [Features](#features) · [AI & MCP](#remote-control-by-an-ai-assistant) · [In-game AI chat](docs/AI_CHAT.md) · [API](#api) · [Building](#building) · [Compatibility](docs/COMPATIBILITY.md)
 
 [![Live technical demo (click for 30 FPS MP4)](docs/demo.gif)](docs/demo.mp4?raw=1)
 
@@ -71,7 +71,7 @@ Each platform file ships in **five variants** (suffix before `.dll`/`.so`, e.g.,
 | *(none)* | Menu only | Add [your own ImGui menu](#writing-your-menu) with no AI remote control |
 | `-remote` | `remoteControl` | Let an AI assistant see and play the game (screenshots, banners, input, [custom tools](docs/MCP.md#tools-of-your-own)) |
 | `-memory` | `remoteControl`, `remoteMemory` | Also scan/edit memory, inspect [Unity & Unreal objects](docs/MCP.md#engine-tools), and dump the [C++ SDK](docs/UNREAL_SDK.md) |
-| `-advanced` | `remoteControl`, `aiAdvancedFeatures` | Use the [in-game Claude chat](docs/AI_CHAT.md), typing, mouse dragging, and game speed control without memory access |
+| `-advanced` | `remoteControl`, `aiAdvancedFeatures` | Use the [in-game AI chat](docs/AI_CHAT.md) (Claude or Gemini), typing, mouse dragging, and game speed control without memory access |
 | `-ai` | All three | Everything above, plus the in-game **Engine** tab, function calls, pointer chains, watch list/freeze, *What writes*, Zydis disassembly, patching, and signatures |
 
 > [!WARNING]
@@ -207,7 +207,7 @@ On Linux, linking `uih::uih` into a shared library automatically applies `src/li
 
 ## Remote control by an AI assistant
 
-Connect any [Model Context Protocol](https://modelcontextprotocol.io) (MCP) client to the hook through `remote/uih_mcp.py` (over a local named pipe on Windows or Unix socket on Linux), or use `remote/uih_chat.py` for the built-in in-game Claude chat:
+Connect any [Model Context Protocol](https://modelcontextprotocol.io) (MCP) client to the hook through `remote/uih_mcp.py` (over a local named pipe on Windows or Unix socket on Linux), or use `remote/uih_chat.py` for the built-in in-game AI chat (Claude Code or Gemini CLI):
 
 ```mermaid
 flowchart LR
