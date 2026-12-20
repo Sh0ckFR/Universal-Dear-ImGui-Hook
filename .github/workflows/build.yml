@@ -224,27 +224,25 @@ jobs:
           build\vs\${{ matrix.platform }}\Release\uih_host.exe --api d3d11 --warp --remote-memory --unreal 4
 
   mingw:
-    name: MinGW-w64 ${{ matrix.arch }} (${{ matrix.os }})
+    name: MinGW-w64 ${{ matrix.label }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-26.04
+            label: x86_64
             arch: x86_64
             preset: mingw-x64
             packages: ninja-build g++-mingw-w64-x86-64
           - os: ubuntu-26.04
+            label: i686
             arch: i686
             preset: mingw-x86
             packages: ninja-build g++-mingw-w64-i686
           - os: macos-latest
-            arch: x86_64
-            preset: mingw-x64
-          - os: macos-latest
-            arch: i686
-            preset: mingw-x86
+            label: x86_64 & i686
     steps:
       - uses: actions/checkout@v7
       - name: Install toolchain
@@ -256,11 +254,26 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install ninja mingw-w64
       - name: Configure
+        if: runner.os == 'Linux'
         run: cmake --preset ${{ matrix.preset }} -DUIH_BUILD_TESTS=ON
       - name: Build
+        if: runner.os == 'Linux'
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Check the proxy export
+        if: runner.os == 'Linux'
         run: ${{ matrix.arch }}-w64-mingw32-objdump -p build/${{ matrix.preset }}/Universal-ImGui-Hook.dll | grep -E ' DirectInput8Create$'
+      - name: Configure and build x64 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cmake --preset mingw-x64 -DUIH_BUILD_TESTS=ON
+          cmake --build --preset mingw-x64
+          x86_64-w64-mingw32-objdump -p build/mingw-x64/Universal-ImGui-Hook.dll | grep -E ' DirectInput8Create$'
+      - name: Configure and build x86 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cmake --preset mingw-x86 -DUIH_BUILD_TESTS=ON
+          cmake --build --preset mingw-x86
+          i686-w64-mingw32-objdump -p build/mingw-x86/Universal-ImGui-Hook.dll | grep -E ' DirectInput8Create$'
       - uses: actions/upload-artifact@v7
         if: matrix.os == 'ubuntu-26.04'
         with:
