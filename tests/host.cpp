@@ -2709,6 +2709,63 @@ int RunGamepadMode(HWND window, Host& host, const std::string& fake) {
     return result;
 }
 
+// Streamline ---------------------------------------------------------------
+
+// The game renders while a fake sl.interposer.dll loads its plugins: the hook
+// must not touch Direct3D before the game asks for frame tokens, and must then
+// hook dxgi.dll rather than the swap chains the fake one wraps. The host
+// presents the swap chain of Windows, as Streamline does in the end.
+int RunStreamlineMode(HWND window, Host& host, const Options& options) {
+    std::wstring path(options.streamline.begin(), options.streamline.end());
+    HMODULE module = LoadLibraryW(path.c_str());
+    auto proc = [&](const char* name) { return reinterpret_cast<void*>(module ? GetProcAddress(module, name) : nullptr); };
+    auto start = reinterpret_cast<bool (*)()>(proc("FakeStreamlineStart"));
+    auto loaded = reinterpret_cast<void (*)()>(proc("FakeStreamlineLoaded"));
+    auto earlyCalls = reinterpret_cast<int (*)()>(proc("FakeStreamlineEarlyCalls"));
+    auto newFrameToken = reinterpret_cast<int (*)(void**, const uint32_t*)>(proc("slGetNewFrameToken"));
+    if (!start || !loaded || !earlyCalls || !newFrameToken || !start())
+        return Fail("the fake Streamline did not load");
+
+    StartHook(options);
+    for (int frame = 0; frame < 120; ++frame) {
+        PumpMessages();
+        host.Frame();
+    }
+    int early = earlyCalls();
+    bool tooSoon = uih::ActiveBackend() != uih::Backend::None;
+    printf("%d calls while the plugins were loading\n", early);
+
+    loaded();
+    auto run = [&](int frames) {
+        for (int frame = 0; frame < frames; ++frame) {
+            void* token = nullptr;
+            newFrameToken(&token, nullptr);
+            PumpMessages();
+            host.Frame();
+        }
+    };
+    for (ULONGLONG begin = GetTickCount64(); WaitingForBackend(begin);)
+        run(1);
+    uih::SetMenuOpen(true);
+    BringToFront(window);
+    run(60);
+    int pixels = CaptureWindow(window).overlayPixels;
+    printf("backend: %s, %d overlay pixels\n", uih::BackendName(uih::ActiveBackend()), pixels);
+
+    int result = 0;
+    if (early > 0 || tooSoon)
+        result = Fail("the hook used Direct3D while Streamline loaded its plugins");
+    else if (uih::ActiveBackend() == uih::Backend::None)
+        result = Fail("backend was not detected");
+    else if (pixels < kWidth * kHeight / 100)
+        result = Fail("overlay is not visible on screen");
+    uih::Stop();
+    // The fake library stays loaded: the factories of dxgi.dll lead into it.
+    if (result == 0)
+        printf("PASS: streamline\n");
+    return result;
+}
+
 // Calls the export a target imports when the DLL is renamed to dinput8.dll.
 int RunProxyMode(const Options& options) {
     using DirectInput8CreateFn = HRESULT(WINAPI*)(HINSTANCE, DWORD, REFIID, void**, void*);
@@ -2828,6 +2885,7 @@ int main(int argc, char** argv) {
         else if (arg == "--settle" && i + 1 < argc) options.settleMs = atoi(argv[++i]);
         else if (arg == "--input" && i + 1 < argc) options.input = argv[++i];
         else if (arg == "--gamepad" && i + 1 < argc) options.gamepad = argv[++i];
+        else if (arg == "--streamline" && i + 1 < argc) options.streamline = argv[++i];
         else if (arg == "--engine" && i + 1 < argc) options.engine = argv[++i];
         else if (arg == "--mono" && i + 2 < argc) options.mono = argv[++i], options.monoAssembly = argv[++i];
         else if (arg == "--mono-root" && i + 1 < argc) options.monoRoot = argv[++i];
@@ -2851,7 +2909,7 @@ int main(int argc, char** argv) {
     RECT rect{0, 0, kWidth, kHeight};
     AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
     // Screen captures need the window above everything else.
-    DWORD exStyle = options.capture || !options.dll.empty() || !options.fault.empty() ? WS_EX_TOPMOST : 0;
+    DWORD exStyle = options.capture || !options.streamline.empty() || !options.dll.empty() || !options.fault.empty() ? WS_EX_TOPMOST : 0;
     HWND window = CreateWindowExW(exStyle, L"uih_host", L"uih host", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100,
                                   rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, windowClass.hInstance, nullptr);
     if (!options.engine.empty()) {
@@ -2953,6 +3011,12 @@ int main(int argc, char** argv) {
     }
     if (!options.gamepad.empty()) {
         int result = RunGamepadMode(window, *host, options.gamepad);
+        host.reset();
+        DestroyWindow(window);
+        return result;
+    }
+    if (!options.streamline.empty()) {
+        int result = RunStreamlineMode(window, *host, options);
         host.reset();
         DestroyWindow(window);
         return result;
