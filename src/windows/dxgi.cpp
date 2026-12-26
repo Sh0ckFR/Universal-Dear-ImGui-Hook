@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "streamline.h"
 
 #include <d3d11.h>
 #include <dxgi1_6.h>
@@ -217,7 +218,16 @@ bool Install() {
     IDXGISwapChain* swapChain = nullptr;
     ID3D11Device* device = nullptr;
     HRESULT hr = E_FAIL;
+    const bool wrapped = streamline::Module() != nullptr;
+    if (wrapped) {
+        swapChain = streamline::CreateProbeSwapChain();
+        if (swapChain && !ImplementedByWindows(swapChain))
+            Release(swapChain);
+        hr = swapChain ? S_OK : E_FAIL;
+    }
     for (D3D_DRIVER_TYPE driver : drivers) {
+        if (wrapped)
+            break;
         hr = create(nullptr, driver, nullptr, 0, levels, 3, D3D11_SDK_VERSION, &desc, &swapChain, &device, nullptr, nullptr);
         if (SUCCEEDED(hr))
             break;
@@ -245,9 +255,9 @@ bool Install() {
             swapChain3->Release();
         }
         swapChain->Release();
-        device->Release();
+        Release(device);
     } else {
-        Log("D3D11 dummy swap chain creation failed: 0x%08lX", hr);
+        Log("Dummy swap chain creation failed: 0x%08lX", hr);
     }
 
     DestroyWindow(window);
