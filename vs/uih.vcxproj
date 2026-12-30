@@ -78,6 +78,7 @@
     <ClInclude Include="..\src\unreal.h" />
     <ClInclude Include="..\src\gl_state.h" />
     <ClInclude Include="..\src\windows\platform.h" />
+    <ClInclude Include="..\src\windows\streamline.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

@@ -87,6 +87,13 @@ if(WIN32)
         target_link_options(uih_fake_xinput PRIVATE -Wl,--enable-stdcall-fixup)
     endif()
 
+    # NVIDIA Streamline, for the streamline scenario only.
+    add_library(uih_fake_streamline SHARED fake_streamline.cpp)
+    set_target_properties(uih_fake_streamline PROPERTIES OUTPUT_NAME sl.interposer PREFIX ""
+                          RUNTIME_OUTPUT_DIRECTORY $<1:${CMAKE_CURRENT_BINARY_DIR}/fake_streamline>)
+    target_compile_definitions(uih_fake_streamline PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(uih_fake_streamline PRIVATE dxgi)
+
     # Not a CTest scenario: runs a game given on its command line, see the CI.
     add_executable(uih_game game.cpp)
     target_compile_definitions(uih_game PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -169,6 +176,7 @@ if(WIN32)
     uih_add_host_test(input_raw --api d3d11 --input raw)
     uih_add_host_test(input_directinput --api d3d11 --input directinput)
     uih_add_host_test(gamepad --api d3d11 --gamepad $<TARGET_FILE:uih_fake_xinput>)
+    uih_add_host_test(d3d12_streamline --api d3d12 --streamline $<TARGET_FILE:uih_fake_streamline>)
 
     # Back buffers storing linear values: the overlay colors must come out unchanged.
     uih_add_host_test(d3d9_srgb --api d3d9 --format srgb --capture)

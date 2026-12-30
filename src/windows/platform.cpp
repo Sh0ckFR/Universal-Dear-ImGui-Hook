@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "streamline.h"
 
 #include <winternl.h>
 
@@ -117,6 +118,8 @@ void CALLBACK OnDllNotification(ULONG reason, const void* data, void*) {
 }
 
 void InstallLoadedRenderers() {
+    if (!streamline::WaitUntilReady(g_stopEvent))
+        return;
     for (RendererSlot& slot : g_renderers) {
         if (slot.attempted || !RendererWanted(slot.renderer) || !ModuleLoaded(slot.renderer))
             continue;

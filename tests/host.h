@@ -63,6 +63,8 @@ struct Options {
     std::string input;
     // Fake xinput1_4.dll driving the controller scenario.
     std::string gamepad;
+    // Fake sl.interposer.dll of tests/fake_streamline.cpp, for the startup of games with DLSS.
+    std::string streamline;
     // Fake Unity runtime of tests/fake_unity.cpp, for the engine commands of the remote control.
     std::string engine;
     // A real Mono runtime and the assembly of tests/mono/Game.cs, with the
